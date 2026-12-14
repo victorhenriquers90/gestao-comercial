@@ -18,6 +18,20 @@ const databaseUrl =
  */
 export const dbSource: DbSource = databaseUrl ? "neon" : "pglite";
 
+// Diagnostico temporario da Fase 3 (branch loadtest/fase3 -- nunca mergear em
+// main): so booleanos de presenca, nenhum valor de segredo, pra achar por que
+// DATABASE_URL escopado por git branch nao chega no runtime do preview.
+if (typeof process !== "undefined") {
+  console.error("[loadtest-diag]", {
+    hasDatabaseUrl: Boolean(process.env.DATABASE_URL),
+    hasMigrateUrl: Boolean(process.env.MIGRATE_DATABASE_URL),
+    hasGcMultiTenant: Boolean(process.env.GC_MULTI_TENANT),
+    hasGcDemoSeed: Boolean(process.env.GC_DEMO_SEED),
+    commitRef: process.env.VERCEL_GIT_COMMIT_REF,
+    vercelEnv: process.env.VERCEL_ENV,
+  });
+}
+
 /**
  * Minimal shared SQL surface, satisfied by both Neon and PGLite. Both the
  * tagged-template and `.query()` forms resolve to an array of row objects:
