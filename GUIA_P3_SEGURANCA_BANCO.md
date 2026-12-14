@@ -1,10 +1,11 @@
 # Guia P3 — Segurança de acesso ao banco (auditoria de DBA, itens 184/187)
 
-Dois upgrades estruturais recomendados pela auditoria. O **P3a já foi
-executado e está em produção** (ver HANDOFF.md, item 204, para o relato
-completo incluindo um desvio de projeto Neon e um incidente breve de
-senha). O **P3b é um projeto próprio**, descrito aqui só para a decisão
-ficar informada — ainda não executado.
+Dois upgrades estruturais recomendados pela auditoria. **Os dois já
+foram executados e estão em produção**: o P3a (ver HANDOFF.md, item 204,
+para o relato completo incluindo um desvio de projeto Neon e um
+incidente breve de senha) e o P3b (ver HANDOFF.md, itens 205-217, e o
+plano `stateless-chasing-stallman.md` para o relato completo do rollout
+e do teste de carga).
 
 Os passos abaixo ficam registrados como referência/histórico de como o
 P3a foi feito (role chamada `app_rw`, não `app_runtime` como o rascunho
@@ -117,25 +118,46 @@ serverless do Vercel podem esgotar as conexões diretas.
 
 ## P3b — RLS (Row-Level Security) como cinto de segurança multi-tenant
 
-**Problema**: o isolamento entre empresas é 100% aplicação (todo `where
-company_id = $1` é escrito à mão; a auditoria mediu zero vazamento HOJE).
-O risco é o futuro: um único `where` esquecido numa query nova vaza dado
-de um cliente pra outro, em silêncio. RLS faz o PRÓPRIO banco recusar
-linhas de outra empresa, mesmo que a query esqueça o filtro.
+**Status: executado e em produção.** Ver HANDOFF.md itens 205-217 pro
+relato completo (plumbing, os 7 lotes de rollout, o incidente do lote 1
+e a lição do `nullif`, e o teste de carga da Fase 3). Resumo:
 
-**Por que não é um passo deste guia**: é um projeto de verdade —
+**Problema que motivou**: o isolamento entre empresas era 100%
+aplicação (todo `where company_id = $1` escrito à mão; a auditoria
+mediu zero vazamento na época). O risco era o futuro: um único `where`
+esquecido numa query nova vazaria dado de um cliente pra outro, em
+silêncio. RLS faz o PRÓPRIO banco recusar linhas de outra empresa,
+mesmo que a query esqueça o filtro.
 
-1. Política em ~40 tabelas (`using (company_id =
-   current_setting('app.company_id')::int)`), com atenção às tabelas sem
-   `company_id` direto (ex.: as do Better Auth ficam fora).
-2. O app precisa passar a empresa pro banco por requisição: hoje cada
-   query pega uma conexão qualquer do pool, então seria preciso envolver
-   as leituras em transação com `set local app.company_id = …` (o
-   `requireTenant`/`getSql` centralizam isso, mas é mudança no caminho de
-   TODA query, com teste de regressão pesado).
-3. Só vale com o P3a feito antes: `neondb_owner` tem BYPASSRLS — política
-   nenhuma se aplica a ela. RLS sem a role limitada é decoração.
+**O que foi feito**:
 
-**Recomendação**: P3a agora; P3b entra como fase planejada (com plano
-próprio e testes) quando houver mais de um cliente pagante de verdade no
-banco — antes disso o custo/benefício não fecha.
+1. `getTenantSql` (`src/lib/db.ts`) embrulha o `Sql` já devolvido por
+   `requireTenant`: toda query passa a rodar dentro de uma transação que
+   abre com `set_config('app.company_id', $1, true)` — zero mudança nos
+   ~190 call-sites, porque todos já usavam a variável `sql` que
+   `requireTenant` devolve.
+2. Policy em todas as 38 tabelas de negócio com `company_id` (as 40 do
+   schema menos `memberships` e `pending_invites`, que resolvem o tenant
+   por outro caminho — ver HANDOFF item 206):
+   ```sql
+   alter table <tabela> enable row level security;
+   create policy tenant_isolation on <tabela>
+     using (company_id = nullif(current_setting('app.company_id', true), '')::int)
+     with check (company_id = nullif(current_setting('app.company_id', true), '')::int);
+   ```
+   O `nullif(..., '')` (em vez do cast direto) é a lição do lote 1: uma
+   GUC vazia sob concorrência real vira erro 500 sem ele, e nega a
+   leitura com segurança com ele — ver HANDOFF itens 207-210 pro
+   incidente completo.
+3. Rollout em 7 lotes incrementais (referência → catálogo → CRM →
+   compras → financeiro → comissão/metas/ops → vendas, a mais quente,
+   por último), cada um verificado em produção antes do próximo.
+4. Teste de carga real (Fase 3): branch Neon descartável + deployment de
+   Preview do Vercel, harness em Node (`loadtest/`), rampa até 30 VUs
+   simultâneos — 7.740 requisições, 0 erros, p99 318ms. RLS não mede
+   overhead perceptível (as tabelas já tinham índice em `company_id`).
+
+**Dependência que já estava resolvida**: só vale com o P3a feito antes —
+`neondb_owner` tem BYPASSRLS, política nenhuma se aplica a ela. O app em
+produção já roda com `app_rw` (só-DML, sem BYPASSRLS) desde o P3a, então
+RLS teve efeito real desde o primeiro lote.
