@@ -6,11 +6,7 @@ import { num } from "@/lib/utils";
 import { assertStoreOptional, requireTenant } from "./context";
 import { ymdLocal } from "@/lib/local-date";
 
-function andEq(
-  params: unknown[],
-  column: string,
-  value: number | null | undefined,
-) {
+function andEq(params: unknown[], column: string, value: number | null | undefined) {
   if (value == null) return "";
   params.push(value);
   return ` and ${column} = $${params.length}`;
@@ -85,23 +81,24 @@ export const dashboardFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "dashboard.read");
-    // "vendedor"/"caixa" tem dashboard.read (pra ver faturamento/ranking do
-    // dia), mas NAO finance.read -- lucro, contas a pagar/receber, saldo e
-    // os agregados de folha (comissao pendente, retencao, encargos) sao
-    // dado do dono/gerente, nao do balcao. Sem este corte, qualquer
-    // funcionario com acesso ao painel via o lucro exato de cada periodo e
-    // o total da folha de comissao da equipe inteira -- achado revisando a
-    // pedido do usuario ("funcionarios... nao tendo acesso a tantas
-    // informacoes do sistema, por questao de seguranca").
-    const canSeeFinance = can(tenant.role, "finance.read");
-    await assertStoreOptional(sql, tenant, data.storeId);
-    const range = resolvePeriod(data.period, data.from, data.to);
-    const storeId = data.storeId ?? null;
-    const sellerId = data.sellerId ?? null;
+    return sql.transaction(async (sql) => {
+      // "vendedor"/"caixa" tem dashboard.read (pra ver faturamento/ranking do
+      // dia), mas NAO finance.read -- lucro, contas a pagar/receber, saldo e
+      // os agregados de folha (comissao pendente, retencao, encargos) sao
+      // dado do dono/gerente, nao do balcao. Sem este corte, qualquer
+      // funcionario com acesso ao painel via o lucro exato de cada periodo e
+      // o total da folha de comissao da equipe inteira -- achado revisando a
+      // pedido do usuario ("funcionarios... nao tendo acesso a tantas
+      // informacoes do sistema, por questao de seguranca").
+      const canSeeFinance = can(tenant.role, "finance.read");
+      await assertStoreOptional(sql, tenant, data.storeId);
+      const range = resolvePeriod(data.period, data.from, data.to);
+      const storeId = data.storeId ?? null;
+      const sellerId = data.sellerId ?? null;
 
-    const kpiParams: unknown[] = [tenant.companyId, range.from, range.to];
-    const kpiScope = `${andEq(kpiParams, "s.store_id", storeId)}${andEq(kpiParams, "s.seller_id", sellerId)}`;
-    const kpiSql = `
+      const kpiParams: unknown[] = [tenant.companyId, range.from, range.to];
+      const kpiScope = `${andEq(kpiParams, "s.store_id", storeId)}${andEq(kpiParams, "s.seller_id", sellerId)}`;
+      const kpiSql = `
       select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue,
              count(*)::int as sales,
              coalesce(avg(s.total - coalesce(ret.returned_revenue,0)),0) as ticket,
@@ -112,106 +109,111 @@ export const dashboardFn = createServerFn({ method: "POST" })
          and s.sold_at >= $2::date and s.sold_at < ($3::date + interval '1 day')
          ${kpiScope}`;
 
-    const today = ymdLocal();
-    const monthStart = `${today.slice(0, 7)}-01`;
+      const today = ymdLocal();
+      const monthStart = `${today.slice(0, 7)}-01`;
 
-    // As quatro linhas abaixo (hoje, mes, tendencia de 12 meses, produtos)
-    // so filtravam por loja -- o filtro "Vendedor" do painel (mesmo seletor
-    // que ja escopa corretamente o KPI "Faturamento do periodo" e o
-    // grafico "Vendas do periodo" logo ao lado) ficava mudo pra elas.
-    // Selecionar um vendedor mostrava "Faturamento hoje"/"do mes" da LOJA
-    // INTEIRA lado a lado com um "Faturamento do periodo" ja filtrado --
-    // dois numeros de escopos diferentes na mesma tela, sem nada indicando
-    // a diferenca. `topSellers` continua sem filtro de proposito: e um
-    // ranking pra comparar vendedores entre si, nao teria sentido reduzido
-    // a um so.
-    const todayParams: unknown[] = [tenant.companyId];
-    const todayScope = `${andEq(todayParams, "s.store_id", storeId)}${andEq(todayParams, "s.seller_id", sellerId)}`;
-    const monthParams: unknown[] = [tenant.companyId, monthStart];
-    const monthScope = `${andEq(monthParams, "s.store_id", storeId)}${andEq(monthParams, "s.seller_id", sellerId)}`;
-    const seriesParams: unknown[] = [tenant.companyId, range.from, range.to];
-    const seriesScope = `${andEq(seriesParams, "s.store_id", storeId)}${andEq(seriesParams, "s.seller_id", sellerId)}`;
-    const monthlyParams: unknown[] = [tenant.companyId];
-    const monthlyScope = `${andEq(monthlyParams, "s.store_id", storeId)}${andEq(monthlyParams, "s.seller_id", sellerId)}`;
-    const mixParams: unknown[] = [tenant.companyId, range.from, range.to];
-    const mixScope = `${andEq(mixParams, "s.store_id", storeId)}${andEq(mixParams, "s.seller_id", sellerId)}`;
-    const sellerParams: unknown[] = [tenant.companyId, range.from, range.to];
-    const sellerScope = andEq(sellerParams, "s.store_id", storeId);
-    const lowParams: unknown[] = [tenant.companyId];
-    const lowScope = andEq(lowParams, "i.store_id", storeId);
-    // `commissions` nao tem `store_id` proprio -- so da pra escopar por loja
-    // juntando com `sales` pelo `sale_id`, igual ja foi corrigido no
-    // relatorio "Por vendedor". Sem o join, os dois cards de comissao abaixo
-    // ficavam mudos pro seletor "Loja" exatamente como "A receber"/"A pagar"
-    // ficavam antes do fix documentado logo abaixo -- mesma classe de bug,
-    // achada na mesma leitura.
-    const commParams: unknown[] = [tenant.companyId];
-    const commScope = `${andEq(commParams, "cs.store_id", storeId)}${andEq(commParams, "c.seller_id", sellerId)}`;
-    // "A receber"/"A pagar" tambem ficavam mudos pro seletor "Loja" -- mesma
-    // falha das quatro linhas acima, so que na outra dimensao (loja, nao
-    // vendedor). accounts_receivable/accounts_payable tem store_id pra isso;
-    // sem o filtro, uma empresa com duas lojas via o total das DUAS somado
-    // no card, mesmo com uma loja especifica selecionada no topo.
-    const recParams: unknown[] = [tenant.companyId];
-    const recScope = andEq(recParams, "store_id", storeId);
-    const payParams: unknown[] = [tenant.companyId];
-    const payScope = andEq(payParams, "store_id", storeId);
+      // As quatro linhas abaixo (hoje, mes, tendencia de 12 meses, produtos)
+      // so filtravam por loja -- o filtro "Vendedor" do painel (mesmo seletor
+      // que ja escopa corretamente o KPI "Faturamento do periodo" e o
+      // grafico "Vendas do periodo" logo ao lado) ficava mudo pra elas.
+      // Selecionar um vendedor mostrava "Faturamento hoje"/"do mes" da LOJA
+      // INTEIRA lado a lado com um "Faturamento do periodo" ja filtrado --
+      // dois numeros de escopos diferentes na mesma tela, sem nada indicando
+      // a diferenca. `topSellers` continua sem filtro de proposito: e um
+      // ranking pra comparar vendedores entre si, nao teria sentido reduzido
+      // a um so.
+      const todayParams: unknown[] = [tenant.companyId];
+      const todayScope = `${andEq(todayParams, "s.store_id", storeId)}${andEq(todayParams, "s.seller_id", sellerId)}`;
+      const monthParams: unknown[] = [tenant.companyId, monthStart];
+      const monthScope = `${andEq(monthParams, "s.store_id", storeId)}${andEq(monthParams, "s.seller_id", sellerId)}`;
+      const seriesParams: unknown[] = [tenant.companyId, range.from, range.to];
+      const seriesScope = `${andEq(seriesParams, "s.store_id", storeId)}${andEq(seriesParams, "s.seller_id", sellerId)}`;
+      const monthlyParams: unknown[] = [tenant.companyId];
+      const monthlyScope = `${andEq(monthlyParams, "s.store_id", storeId)}${andEq(monthlyParams, "s.seller_id", sellerId)}`;
+      const mixParams: unknown[] = [tenant.companyId, range.from, range.to];
+      const mixScope = `${andEq(mixParams, "s.store_id", storeId)}${andEq(mixParams, "s.seller_id", sellerId)}`;
+      const sellerParams: unknown[] = [tenant.companyId, range.from, range.to];
+      const sellerScope = andEq(sellerParams, "s.store_id", storeId);
+      const lowParams: unknown[] = [tenant.companyId];
+      const lowScope = andEq(lowParams, "i.store_id", storeId);
+      // `commissions` nao tem `store_id` proprio -- so da pra escopar por loja
+      // juntando com `sales` pelo `sale_id`, igual ja foi corrigido no
+      // relatorio "Por vendedor". Sem o join, os dois cards de comissao abaixo
+      // ficavam mudos pro seletor "Loja" exatamente como "A receber"/"A pagar"
+      // ficavam antes do fix documentado logo abaixo -- mesma classe de bug,
+      // achada na mesma leitura.
+      const commParams: unknown[] = [tenant.companyId];
+      const commScope = `${andEq(commParams, "cs.store_id", storeId)}${andEq(commParams, "c.seller_id", sellerId)}`;
+      // "A receber"/"A pagar" tambem ficavam mudos pro seletor "Loja" -- mesma
+      // falha das quatro linhas acima, so que na outra dimensao (loja, nao
+      // vendedor). accounts_receivable/accounts_payable tem store_id pra isso;
+      // sem o filtro, uma empresa com duas lojas via o total das DUAS somado
+      // no card, mesmo com uma loja especifica selecionada no topo.
+      const recParams: unknown[] = [tenant.companyId];
+      const recScope = andEq(recParams, "store_id", storeId);
+      const payParams: unknown[] = [tenant.companyId];
+      const payScope = andEq(payParams, "store_id", storeId);
 
-    const [
-      [cur],
-      [prev],
-      [todayK],
-      [monthK],
-      [rec],
-      [pay],
-      series,
-      monthly,
-      topProducts,
-      topSellers,
-      lowStock,
-      targets,
-      [pending],
-      [paidMonth],
-    ] = await Promise.all([
-      sql.query<{ revenue: string | number; sales: number; ticket: string | number; profit: string | number }>(kpiSql, kpiParams),
-      sql.query<{ revenue: string | number; sales: number; ticket: string | number; profit: string | number }>(kpiSql, [
-        tenant.companyId,
-        range.prevFrom,
-        range.prevTo,
-        ...kpiParams.slice(3),
-      ]),
-      sql.query<{ revenue: string | number; sales: number }>(
-        `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue, count(*)::int as sales
+      const [
+        [cur],
+        [prev],
+        [todayK],
+        [monthK],
+        [rec],
+        [pay],
+        series,
+        monthly,
+        topProducts,
+        topSellers,
+        lowStock,
+        targets,
+        [pending],
+        [paidMonth],
+      ] = await Promise.all([
+        sql.query<{
+          revenue: string | number;
+          sales: number;
+          ticket: string | number;
+          profit: string | number;
+        }>(kpiSql, kpiParams),
+        sql.query<{
+          revenue: string | number;
+          sales: number;
+          ticket: string | number;
+          profit: string | number;
+        }>(kpiSql, [tenant.companyId, range.prevFrom, range.prevTo, ...kpiParams.slice(3)]),
+        sql.query<{ revenue: string | number; sales: number }>(
+          `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue, count(*)::int as sales
            from sales s
            ${RETURN_BY_SALE}
           where s.company_id = $1 and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
             and s.sold_at >= current_date and s.sold_at < current_date + interval '1 day'
             ${todayScope}`,
-        todayParams,
-      ),
-      sql.query<{ revenue: string | number }>(
-        `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue
+          todayParams,
+        ),
+        sql.query<{ revenue: string | number }>(
+          `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue
            from sales s
            ${RETURN_BY_SALE}
           where s.company_id = $1 and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
             and s.sold_at >= $2::date
             ${monthScope}`,
-        monthParams,
-      ),
-      sql.query<{ v: string | number }>(
-        `select coalesce(sum(amount - received_amount),0) as v from accounts_receivable
+          monthParams,
+        ),
+        sql.query<{ v: string | number }>(
+          `select coalesce(sum(amount - received_amount),0) as v from accounts_receivable
           where company_id = $1 and deleted_at is null and status in ('pendente','parcial')
             ${recScope}`,
-        recParams,
-      ),
-      sql.query<{ v: string | number }>(
-        `select coalesce(sum(amount - paid_amount),0) as v from accounts_payable
+          recParams,
+        ),
+        sql.query<{ v: string | number }>(
+          `select coalesce(sum(amount - paid_amount),0) as v from accounts_payable
           where company_id = $1 and deleted_at is null and status in ('pendente','parcial')
             ${payScope}`,
-        payParams,
-      ),
-      sql.query<{ d: string; total: string | number; n: number }>(
-        `select to_char(s.sold_at::date, 'YYYY-MM-DD') as d,
+          payParams,
+        ),
+        sql.query<{ d: string; total: string | number; n: number }>(
+          `select to_char(s.sold_at::date, 'YYYY-MM-DD') as d,
                 coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as total, count(*)::int as n
            from sales s
            ${RETURN_BY_SALE}
@@ -219,10 +221,10 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and s.sold_at >= $2::date and s.sold_at < ($3::date + interval '1 day')
             ${seriesScope}
           group by 1 order by 1`,
-        seriesParams,
-      ),
-      sql.query<{ m: string; total: string | number }>(
-        `select to_char(date_trunc('month', s.sold_at), 'YYYY-MM') as m,
+          seriesParams,
+        ),
+        sql.query<{ m: string; total: string | number }>(
+          `select to_char(date_trunc('month', s.sold_at), 'YYYY-MM') as m,
                 coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as total
            from sales s
            ${RETURN_BY_SALE}
@@ -230,13 +232,13 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and s.sold_at >= (current_date - interval '11 months')
             ${monthlyScope}
           group by 1 order by 1`,
-        monthlyParams,
-      ),
-      sql.query<{ name: string; qty: string | number; total: string | number }>(
-        // Liquido por LINHA (nao por venda): o return_items de uma devolucao
-        // aponta pro sale_item exato, entao da pra descontar so a peca
-        // devolvida do produto certo, mais preciso que ratear por venda.
-        `select si.description as name,
+          monthlyParams,
+        ),
+        sql.query<{ name: string; qty: string | number; total: string | number }>(
+          // Liquido por LINHA (nao por venda): o return_items de uma devolucao
+          // aponta pro sale_item exato, entao da pra descontar so a peca
+          // devolvida do produto certo, mais preciso que ratear por venda.
+          `select si.description as name,
                 sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
                 sum(si.total - coalesce(ret.returned_amount,0)) as total
            from sale_items si
@@ -251,10 +253,10 @@ export const dashboardFn = createServerFn({ method: "POST" })
             ${mixScope}
           group by si.description
           order by total desc limit 6`,
-        mixParams,
-      ),
-      sql.query<{ name: string; total: string | number; n: number }>(
-        `select coalesce(sl.name, 'Sem vendedor') as name,
+          mixParams,
+        ),
+        sql.query<{ name: string; total: string | number; n: number }>(
+          `select coalesce(sl.name, 'Sem vendedor') as name,
                 sum(s.total - coalesce(ret.returned_revenue,0)) as total, count(*)::int as n
            from sales s
            left join sellers sl on sl.id = s.seller_id
@@ -264,18 +266,23 @@ export const dashboardFn = createServerFn({ method: "POST" })
             ${sellerScope}
           group by 1
           order by total desc limit 6`,
-        sellerParams,
-      ),
-      // LEFT JOIN a partir de product_variants, não `from inventories` com
-      // INNER JOIN: a mesma classe de bug que listStockFn (catalog.ts) já
-      // tinha corrigido, achada de novo aqui conferindo se os indicadores
-      // batiam entre as telas. Uma variante que nunca teve nenhum
-      // movimento de estoque (produto novo sem compra recebida) não tem
-      // linha em `inventories` -- `from inventories` descartava essa
-      // variante de QUALQUER alerta, inclusive "abaixo do mínimo" e
-      // "zerado", que são exatamente os casos que deveriam pegar isso.
-      sql.query<{ name: string; quantity: string | number; min_stock: string | number; store: string | null }>(
-        `select p.name || coalesce(' · ' || v.color, '') || coalesce(' ' || v.size, '') as name,
+          sellerParams,
+        ),
+        // LEFT JOIN a partir de product_variants, não `from inventories` com
+        // INNER JOIN: a mesma classe de bug que listStockFn (catalog.ts) já
+        // tinha corrigido, achada de novo aqui conferindo se os indicadores
+        // batiam entre as telas. Uma variante que nunca teve nenhum
+        // movimento de estoque (produto novo sem compra recebida) não tem
+        // linha em `inventories` -- `from inventories` descartava essa
+        // variante de QUALQUER alerta, inclusive "abaixo do mínimo" e
+        // "zerado", que são exatamente os casos que deveriam pegar isso.
+        sql.query<{
+          name: string;
+          quantity: string | number;
+          min_stock: string | number;
+          store: string | null;
+        }>(
+          `select p.name || coalesce(' · ' || v.color, '') || coalesce(' ' || v.size, '') as name,
                 coalesce(i.quantity, 0) as quantity,
                 greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0)) as min_stock,
                 st.name as store
@@ -288,20 +295,20 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0)) > 0
           order by coalesce(i.quantity, 0) asc
           limit 8`,
-        lowParams,
-      ),
-      sql.query<{
-        id: number;
-        name: string;
-        amount: string | number;
-        period_start: string;
-        period_end: string;
-        store_id: number | null;
-        seller_id: number | null;
-        bonus_kind: string | null;
-        bonus_value: string | number | null;
-      }>(
-        /*
+          lowParams,
+        ),
+        sql.query<{
+          id: number;
+          name: string;
+          amount: string | number;
+          period_start: string;
+          period_end: string;
+          store_id: number | null;
+          seller_id: number | null;
+          bonus_kind: string | null;
+          bonus_value: string | number | null;
+        }>(
+          /*
           Mesmo filtro "nulo = vale pra qualquer um" que o calculo de
           realizado logo abaixo ja usa, so que aqui filtrando QUAIS metas
           aparecem, nao o valor de cada uma. Sem isto o card de Metas era o
@@ -310,7 +317,7 @@ export const dashboardFn = createServerFn({ method: "POST" })
           meta de "Loja Centro" lado a lado com KPIs ja filtrados pra
           Shopping, sem nada indicando que eram escopos diferentes.
         */
-        `select id, name, amount, period_start, period_end, store_id, seller_id, bonus_kind, bonus_value
+          `select id, name, amount, period_start, period_end, store_id, seller_id, bonus_kind, bonus_value
            from targets
           where company_id = $1
             and deleted_at is null
@@ -319,23 +326,23 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and ($3::int is null or seller_id is null or seller_id = $3)
           order by case when bonus_kind <> 'none' then 0 else 1 end, amount desc
           limit 6`,
-        [tenant.companyId, storeId, sellerId],
-      ),
-      sql.query<{ net: string | number; gross: string | number }>(
-        `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
+          [tenant.companyId, storeId, sellerId],
+        ),
+        sql.query<{ net: string | number; gross: string | number }>(
+          `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
                 coalesce(sum(c.amount),0) as gross
            from commissions c
            left join sales cs on cs.id = c.sale_id
           where c.company_id = $1 and c.status = 'pendente'
             ${commScope}`,
-        commParams,
-      ),
-      sql.query<{
-        net: string | number;
-        withheld: string | number;
-        employer: string | number;
-      }>(
-        `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
+          commParams,
+        ),
+        sql.query<{
+          net: string | number;
+          withheld: string | number;
+          employer: string | number;
+        }>(
+          `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
                 coalesce(sum(coalesce(c.tax_inss,0)+coalesce(c.tax_irrf,0)+coalesce(c.tax_iss,0)+coalesce(c.tax_other,0)),0) as withheld,
                 coalesce(sum(
                   coalesce((c.tax_breakdown->>'employerInss')::numeric, 0)
@@ -349,16 +356,16 @@ export const dashboardFn = createServerFn({ method: "POST" })
               or (c.paid_at is null and c.created_at >= date_trunc('month', now()))
             )
             ${commScope}`,
-        commParams,
-      ),
-    ]);
+          commParams,
+        ),
+      ]);
 
-    const targetIds = targets.map((t) => num(t.id));
-    const realized =
-      targetIds.length === 0
-        ? []
-        : await sql.query<{ id: number; v: string | number }>(
-            `select t.id, coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as v
+      const targetIds = targets.map((t) => num(t.id));
+      const realized =
+        targetIds.length === 0
+          ? []
+          : await sql.query<{ id: number; v: string | number }>(
+              `select t.id, coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as v
                from targets t
                left join sales s
                  on s.company_id = t.company_id
@@ -375,83 +382,88 @@ export const dashboardFn = createServerFn({ method: "POST" })
                ${RETURN_BY_SALE}
               where t.company_id = $1 and t.id = any($2::int[])
               group by t.id`,
-            [tenant.companyId, targetIds],
-          );
-    const realizedById = new Map(realized.map((r) => [num(r.id), num(r.v)]));
-    const targetRows = targets.map((t) => {
-      const amount = num(t.amount);
-      const done = realizedById.get(num(t.id)) ?? 0;
-      const hit = done + 0.009 >= amount;
-      const remaining = Math.max(0, amount - done);
-      const kind = String(t.bonus_kind ?? "none");
-      const bonusValue = num(t.bonus_value);
-      let bonusHint = "";
-      if (kind === "extra_percent" && bonusValue > 0) {
-        bonusHint = hit
-          ? `+${bonusValue}% de bônus nas vendas`
-          : `Faltam ${remaining.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} para +${bonusValue}%`;
-      } else if (kind === "extra_fixed" && bonusValue > 0) {
-        const fixed = bonusValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-        bonusHint = hit
-          ? `Bônus de ${fixed} já cruzado`
-          : `Faltam ${remaining.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} para o bônus de ${fixed}`;
-      }
+              [tenant.companyId, targetIds],
+            );
+      const realizedById = new Map(realized.map((r) => [num(r.id), num(r.v)]));
+      const targetRows = targets.map((t) => {
+        const amount = num(t.amount);
+        const done = realizedById.get(num(t.id)) ?? 0;
+        const hit = done + 0.009 >= amount;
+        const remaining = Math.max(0, amount - done);
+        const kind = String(t.bonus_kind ?? "none");
+        const bonusValue = num(t.bonus_value);
+        let bonusHint = "";
+        if (kind === "extra_percent" && bonusValue > 0) {
+          bonusHint = hit
+            ? `+${bonusValue}% de bônus nas vendas`
+            : `Faltam ${remaining.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} para +${bonusValue}%`;
+        } else if (kind === "extra_fixed" && bonusValue > 0) {
+          const fixed = bonusValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+          bonusHint = hit
+            ? `Bônus de ${fixed} já cruzado`
+            : `Faltam ${remaining.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} para o bônus de ${fixed}`;
+        }
+        return {
+          id: num(t.id),
+          name: String(t.name ?? ""),
+          amount,
+          realized: done,
+          progress: amount ? (done / amount) * 100 : 0,
+          bonusHint,
+        };
+      });
+      const monthNetPaid = num(paidMonth?.net);
+      const monthWithheld = num(paidMonth?.withheld);
+      const monthEmployer = num(paidMonth?.employer);
+
+      const pct = (a: number, b: number) => (b ? ((a - b) / b) * 100 : a ? 100 : 0);
+
       return {
-        id: num(t.id),
-        name: String(t.name ?? ""),
-        amount,
-        realized: done,
-        progress: amount ? (done / amount) * 100 : 0,
-        bonusHint,
+        range,
+        canSeeFinance,
+        todayRevenue: num(todayK?.revenue),
+        todaySales: num(todayK?.sales),
+        monthRevenue: num(monthK?.revenue),
+        revenue: num(cur?.revenue),
+        salesCount: num(cur?.sales),
+        ticket: num(cur?.ticket),
+        // Zerado (nao omitido) pra manter o tipo do retorno estavel -- quem
+        // le confia em `canSeeFinance`, nao em o campo existir ou nao; ver
+        // o mesmo padrao em listSellersFn (podeVerFolha) pro salario/CPF.
+        profit: canSeeFinance ? num(cur?.profit) : 0,
+        receivables: canSeeFinance ? num(rec?.v) : 0,
+        payables: canSeeFinance ? num(pay?.v) : 0,
+        balance: canSeeFinance ? num(rec?.v) - num(pay?.v) : 0,
+        pendingCommissionNet: canSeeFinance ? num(pending?.net) : 0,
+        pendingCommissionGross: canSeeFinance ? num(pending?.gross) : 0,
+        monthCommissionNet: canSeeFinance ? Number(monthNetPaid.toFixed(2)) : 0,
+        monthTaxWithheld: canSeeFinance ? Number(monthWithheld.toFixed(2)) : 0,
+        monthEmployerCharges: canSeeFinance ? Number(monthEmployer.toFixed(2)) : 0,
+        trend: {
+          revenue: pct(num(cur?.revenue), num(prev?.revenue)),
+          sales: pct(num(cur?.sales), num(prev?.sales)),
+          ticket: pct(num(cur?.ticket), num(prev?.ticket)),
+          profit: canSeeFinance ? pct(num(cur?.profit), num(prev?.profit)) : 0,
+        },
+        series: fillDailySeries(
+          series.map((s) => ({ date: s.d, total: num(s.total), n: num(s.n) })),
+          range.from,
+          range.to,
+        ),
+        monthly: monthly.map((m) => ({ month: m.m, total: num(m.total) })),
+        topProducts: topProducts.map((p) => ({
+          name: p.name,
+          qty: num(p.qty),
+          total: num(p.total),
+        })),
+        topSellers: topSellers.map((p) => ({ name: p.name, total: num(p.total), n: num(p.n) })),
+        lowStock: lowStock.map((p) => ({
+          name: p.name,
+          quantity: num(p.quantity),
+          minStock: num(p.min_stock),
+          store: p.store ?? "—",
+        })),
+        targets: targetRows,
       };
     });
-    const monthNetPaid = num(paidMonth?.net);
-    const monthWithheld = num(paidMonth?.withheld);
-    const monthEmployer = num(paidMonth?.employer);
-
-    const pct = (a: number, b: number) => (b ? ((a - b) / b) * 100 : a ? 100 : 0);
-
-    return {
-      range,
-      canSeeFinance,
-      todayRevenue: num(todayK?.revenue),
-      todaySales: num(todayK?.sales),
-      monthRevenue: num(monthK?.revenue),
-      revenue: num(cur?.revenue),
-      salesCount: num(cur?.sales),
-      ticket: num(cur?.ticket),
-      // Zerado (nao omitido) pra manter o tipo do retorno estavel -- quem
-      // le confia em `canSeeFinance`, nao em o campo existir ou nao; ver
-      // o mesmo padrao em listSellersFn (podeVerFolha) pro salario/CPF.
-      profit: canSeeFinance ? num(cur?.profit) : 0,
-      receivables: canSeeFinance ? num(rec?.v) : 0,
-      payables: canSeeFinance ? num(pay?.v) : 0,
-      balance: canSeeFinance ? num(rec?.v) - num(pay?.v) : 0,
-      pendingCommissionNet: canSeeFinance ? num(pending?.net) : 0,
-      pendingCommissionGross: canSeeFinance ? num(pending?.gross) : 0,
-      monthCommissionNet: canSeeFinance ? Number(monthNetPaid.toFixed(2)) : 0,
-      monthTaxWithheld: canSeeFinance ? Number(monthWithheld.toFixed(2)) : 0,
-      monthEmployerCharges: canSeeFinance ? Number(monthEmployer.toFixed(2)) : 0,
-      trend: {
-        revenue: pct(num(cur?.revenue), num(prev?.revenue)),
-        sales: pct(num(cur?.sales), num(prev?.sales)),
-        ticket: pct(num(cur?.ticket), num(prev?.ticket)),
-        profit: canSeeFinance ? pct(num(cur?.profit), num(prev?.profit)) : 0,
-      },
-      series: fillDailySeries(
-        series.map((s) => ({ date: s.d, total: num(s.total), n: num(s.n) })),
-        range.from,
-        range.to,
-      ),
-      monthly: monthly.map((m) => ({ month: m.m, total: num(m.total) })),
-      topProducts: topProducts.map((p) => ({ name: p.name, qty: num(p.qty), total: num(p.total) })),
-      topSellers: topSellers.map((p) => ({ name: p.name, total: num(p.total), n: num(p.n) })),
-      lowStock: lowStock.map((p) => ({
-        name: p.name,
-        quantity: num(p.quantity),
-        minStock: num(p.min_stock),
-        store: p.store ?? "—",
-      })),
-      targets: targetRows,
-    };
   });

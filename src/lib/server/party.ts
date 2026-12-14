@@ -136,50 +136,51 @@ export const listCustomersFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "customers.read");
-    const params: unknown[] = [tenant.companyId];
-    const raw = data.q?.trim() || "";
-    let extra = "";
-    if (raw) {
-      const digits = onlyDigits(raw);
-      params.push(raw, prefixLike(raw), ftsPrefix(raw));
-      extra += ` and (
+    return sql.transaction(async (sql) => {
+      const params: unknown[] = [tenant.companyId];
+      const raw = data.q?.trim() || "";
+      let extra = "";
+      if (raw) {
+        const digits = onlyDigits(raw);
+        params.push(raw, prefixLike(raw), ftsPrefix(raw));
+        extra += ` and (
         c.document = $${params.length - 2} or c.phone = $${params.length - 2}
         or lower(c.name) like $${params.length - 1} or lower(coalesce(c.phone,'')) like $${params.length - 1}
         or to_tsvector('simple', coalesce(c.name,'')) @@ to_tsquery('simple', $${params.length})
         or c.name ilike ('%' || $${params.length - 2} || '%')`;
-      if (digits.length >= 6) {
-        params.push(digits);
-        extra += ` or c.document = $${params.length}`;
+        if (digits.length >= 6) {
+          params.push(digits);
+          extra += ` or c.document = $${params.length}`;
+        }
+        // Telefone so batia exato ou por prefixo: quem so tem os ULTIMOS
+        // digitos (caller ID, uma anotacao) nunca achava o cliente. Com 4+
+        // digitos, compara so os digitos do telefone salvo (ele pode ter sido
+        // digitado com ou sem formatacao) contra qualquer posicao.
+        if (digits.length >= 4) {
+          params.push(digits);
+          extra += ` or regexp_replace(coalesce(c.phone,''), '\\D', '', 'g') like ('%' || $${params.length} || '%')`;
+        }
+        extra += `)`;
       }
-      // Telefone so batia exato ou por prefixo: quem so tem os ULTIMOS
-      // digitos (caller ID, uma anotacao) nunca achava o cliente. Com 4+
-      // digitos, compara so os digitos do telefone salvo (ele pode ter sido
-      // digitado com ou sem formatacao) contra qualquer posicao.
-      if (digits.length >= 4) {
-        params.push(digits);
-        extra += ` or regexp_replace(coalesce(c.phone,''), '\\D', '', 'g') like ('%' || $${params.length} || '%')`;
+      if (data.kind === "pf" || data.kind === "pj") {
+        params.push(data.kind);
+        extra += ` and c.kind = $${params.length}`;
       }
-      extra += `)`;
-    }
-    if (data.kind === "pf" || data.kind === "pj") {
-      params.push(data.kind);
-      extra += ` and c.kind = $${params.length}`;
-    }
-    if (data.stage) {
-      params.push(data.stage);
-      extra += ` and c.crm_stage = $${params.length}`;
-    }
-    if (data.debit) {
-      extra += ` and coalesce(ar.open_balance, 0) > 0`;
-    }
-    // KPIs do filtro atual (mesma `extra`/`params` de cima, antes de limit/
-    // offset entrarem) -- a tela so tinha tabela crua, sem nenhum numero de
-    // cabecalho (achado revisando a tela com o usuario, mesma lacuna que
-    // Vendas tinha). Agregando em vez de listar: quantos clientes bateram o
-    // filtro, quanto ja compraram ao todo e quanto esta em aberto -- a
-    // pergunta que a tela de Clientes existe pra responder.
-    const [kpiRow] = await sql.query<Row>(
-      `select count(*)::int as customer_count,
+      if (data.stage) {
+        params.push(data.stage);
+        extra += ` and c.crm_stage = $${params.length}`;
+      }
+      if (data.debit) {
+        extra += ` and coalesce(ar.open_balance, 0) > 0`;
+      }
+      // KPIs do filtro atual (mesma `extra`/`params` de cima, antes de limit/
+      // offset entrarem) -- a tela so tinha tabela crua, sem nenhum numero de
+      // cabecalho (achado revisando a tela com o usuario, mesma lacuna que
+      // Vendas tinha). Agregando em vez de listar: quantos clientes bateram o
+      // filtro, quanto ja compraram ao todo e quanto esta em aberto -- a
+      // pergunta que a tela de Clientes existe pra responder.
+      const [kpiRow] = await sql.query<Row>(
+        `select count(*)::int as customer_count,
               coalesce(sum(coalesce(sv.total_bought, 0)), 0) as total_bought,
               coalesce(sum(coalesce(ar.open_balance, 0)), 0) as open_balance,
               count(*) filter (where coalesce(ar.open_balance, 0) > 0.009)::int as debtor_count
@@ -187,19 +188,19 @@ export const listCustomersFn = createServerFn({ method: "POST" })
          ${CUSTOMER_AGGREGATES}
         where c.company_id = $1 and c.deleted_at is null
           ${extra}`,
-      params,
-    );
-    const kpis = {
-      customerCount: num(kpiRow?.customer_count ?? 0),
-      totalBought: num(kpiRow?.total_bought ?? 0),
-      openBalance: num(kpiRow?.open_balance ?? 0),
-      debtorCount: num(kpiRow?.debtor_count ?? 0),
-    };
-    params.push(data.page.limit, data.page.offset);
-    const limitAt = params.length - 1;
-    const offsetAt = params.length;
-    const rows = await sql.query<Row>(
-      `select count(*) over() as total,
+        params,
+      );
+      const kpis = {
+        customerCount: num(kpiRow?.customer_count ?? 0),
+        totalBought: num(kpiRow?.total_bought ?? 0),
+        openBalance: num(kpiRow?.open_balance ?? 0),
+        debtorCount: num(kpiRow?.debtor_count ?? 0),
+      };
+      params.push(data.page.limit, data.page.offset);
+      const limitAt = params.length - 1;
+      const offsetAt = params.length;
+      const rows = await sql.query<Row>(
+        `select count(*) over() as total,
               c.*,
               coalesce(sv.total_bought, 0) as total_bought,
               sv.last_purchase,
@@ -212,30 +213,31 @@ export const listCustomersFn = createServerFn({ method: "POST" })
           ${extra}
         order by ${CUSTOMER_SORT_COLUMNS[data.order.sort]} ${data.order.dir}, c.id ${data.order.dir}
         limit $${limitAt} offset $${offsetAt}`,
-      params,
-    );
-    // O corte em 200 era silencioso: o 201o cliente (em ordem alfabetica) nao
-    // aparecia na lista, no CRM, no PDV nem no seletor do Financeiro. `total`
-    // deixa a tela dizer "de quantos" e paginar; o desempate por id mantem a
-    // ordem estavel entre paginas quando dois clientes tem o mesmo nome.
-    const total = rows.length ? num(rows[0]!.total) : 0;
-    const items = rows.map((r) => ({
-      id: num(r.id),
-      kind: String(r.kind ?? "pf"),
-      name: String(r.name ?? ""),
-      document: r.document == null ? null : String(r.document),
-      phone: r.phone == null ? null : String(r.phone),
-      email: r.email == null ? null : String(r.email),
-      city: r.city == null ? null : String(r.city),
-      crm_stage: String(r.crm_stage ?? "novo"),
-      total_bought: num(r.total_bought),
-      last_purchase: r.last_purchase == null ? null : String(r.last_purchase),
-      open_balance: num(r.open_balance),
-      credit_limit: num(r.credit_limit),
-      open_tasks: num(r.open_tasks),
-      next_due: r.next_due == null ? null : String(r.next_due),
-    }));
-    return { items, total, kpis };
+        params,
+      );
+      // O corte em 200 era silencioso: o 201o cliente (em ordem alfabetica) nao
+      // aparecia na lista, no CRM, no PDV nem no seletor do Financeiro. `total`
+      // deixa a tela dizer "de quantos" e paginar; o desempate por id mantem a
+      // ordem estavel entre paginas quando dois clientes tem o mesmo nome.
+      const total = rows.length ? num(rows[0]!.total) : 0;
+      const items = rows.map((r) => ({
+        id: num(r.id),
+        kind: String(r.kind ?? "pf"),
+        name: String(r.name ?? ""),
+        document: r.document == null ? null : String(r.document),
+        phone: r.phone == null ? null : String(r.phone),
+        email: r.email == null ? null : String(r.email),
+        city: r.city == null ? null : String(r.city),
+        crm_stage: String(r.crm_stage ?? "novo"),
+        total_bought: num(r.total_bought),
+        last_purchase: r.last_purchase == null ? null : String(r.last_purchase),
+        open_balance: num(r.open_balance),
+        credit_limit: num(r.credit_limit),
+        open_tasks: num(r.open_tasks),
+        next_due: r.next_due == null ? null : String(r.next_due),
+      }));
+      return { items, total, kpis };
+    });
   });
 
 /** Cartões por coluna do funil. O resto de cada coluna aparece em Clientes (filtro por etapa). */
@@ -267,8 +269,9 @@ export const crmBoardFn = createServerFn({ method: "POST" })
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "customers.read");
     assertCan(tenant.role, "crm.write");
-    const rows = await sql.query<Row>(
-      `with ranked as (
+    return sql.transaction(async (sql) => {
+      const rows = await sql.query<Row>(
+        `with ranked as (
          select c.id, c.name, c.phone, c.city, c.crm_stage,
                 coalesce(sv.total_bought, 0) as total_bought,
                 coalesce(ar.open_balance, 0) as open_balance,
@@ -282,45 +285,46 @@ export const crmBoardFn = createServerFn({ method: "POST" })
           where c.company_id = $1 and c.deleted_at is null
        )
        select * from ranked where rn <= $2 order by crm_stage, rn`,
-      [tenant.companyId, CRM_BOARD_CARDS],
-    );
-    // c.deleted_at is null: sem isto, tarefa de cliente excluido continuava
-    // inflando "Tarefas abertas"/"Atrasadas" pra sempre -- excluir o
-    // cliente nunca fecha a tarefa dele.
-    const [tk] = await sql.query<Row>(
-      `select count(*)::int as open_tasks,
+        [tenant.companyId, CRM_BOARD_CARDS],
+      );
+      // c.deleted_at is null: sem isto, tarefa de cliente excluido continuava
+      // inflando "Tarefas abertas"/"Atrasadas" pra sempre -- excluir o
+      // cliente nunca fecha a tarefa dele.
+      const [tk] = await sql.query<Row>(
+        `select count(*)::int as open_tasks,
               (count(*) filter (where t.due_at < now()))::int as overdue_tasks
          from crm_tasks t
          join customers c on c.id = t.customer_id
         where t.company_id = $1 and t.done_at is null and c.deleted_at is null`,
-      [tenant.companyId],
-    );
-    const stages = Object.fromEntries(
-      CRM_STAGES.map((st) => [st, { count: 0, totalBought: 0, cards: [] as CrmBoardCard[] }]),
-    ) as Record<CrmStage, { count: number; totalBought: number; cards: CrmBoardCard[] }>;
-    for (const r of rows) {
-      const st = String(r.crm_stage);
-      if (!isCrmStage(st)) continue;
-      const col = stages[st];
-      col.count = num(r.stage_count);
-      col.totalBought = num(r.stage_total);
-      col.cards.push({
-        id: num(r.id),
-        name: String(r.name ?? ""),
-        phone: r.phone == null ? null : String(r.phone),
-        city: r.city == null ? null : String(r.city),
-        crm_stage: st,
-        total_bought: num(r.total_bought),
-        open_balance: num(r.open_balance),
-        open_tasks: num(r.open_tasks),
-        next_due: r.next_due == null ? null : String(r.next_due),
-      });
-    }
-    return {
-      stages,
-      openTasks: num(tk?.open_tasks),
-      overdueTasks: num(tk?.overdue_tasks),
-    };
+        [tenant.companyId],
+      );
+      const stages = Object.fromEntries(
+        CRM_STAGES.map((st) => [st, { count: 0, totalBought: 0, cards: [] as CrmBoardCard[] }]),
+      ) as Record<CrmStage, { count: number; totalBought: number; cards: CrmBoardCard[] }>;
+      for (const r of rows) {
+        const st = String(r.crm_stage);
+        if (!isCrmStage(st)) continue;
+        const col = stages[st];
+        col.count = num(r.stage_count);
+        col.totalBought = num(r.stage_total);
+        col.cards.push({
+          id: num(r.id),
+          name: String(r.name ?? ""),
+          phone: r.phone == null ? null : String(r.phone),
+          city: r.city == null ? null : String(r.city),
+          crm_stage: st,
+          total_bought: num(r.total_bought),
+          open_balance: num(r.open_balance),
+          open_tasks: num(r.open_tasks),
+          next_due: r.next_due == null ? null : String(r.next_due),
+        });
+      }
+      return {
+        stages,
+        openTasks: num(tk?.open_tasks),
+        overdueTasks: num(tk?.overdue_tasks),
+      };
+    });
   });
 
 export const getCustomerFn = createServerFn({ method: "POST" })
@@ -329,10 +333,11 @@ export const getCustomerFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "customers.read");
-    const [customer] =
-      await sql<Row>`select * from customers where id = ${data.id} and company_id = ${tenant.companyId}`;
-    if (!customer) throw new Error("Cliente não encontrado.");
-    /*
+    return sql.transaction(async (sql) => {
+      const [customer] =
+        await sql<Row>`select * from customers where id = ${data.id} and company_id = ${tenant.companyId}`;
+      if (!customer) throw new Error("Cliente não encontrado.");
+      /*
       `customers.read` sozinho so dava direito ao cadastro basico (nome,
       documento, telefone, limite de credito -- o que o balcao precisa pra
       vender). Historico de venda/mix, titulos a receber e notas/tarefas de
@@ -347,18 +352,18 @@ export const getCustomerFn = createServerFn({ method: "POST" })
       Financeiro = finance.read, CRM = crm.write) -- sem permissao, nem
       consulta: array vazio/zero, nao "tentou e filtrou depois".
     */
-    const podeVerVendas = can(tenant.role, "sales.read");
-    const podeVerFinanceiro = can(tenant.role, "finance.read");
-    const podeVerCrm = can(tenant.role, "crm.write");
-    const sales = podeVerVendas
-      ? await sql<Row>`
+      const podeVerVendas = can(tenant.role, "sales.read");
+      const podeVerFinanceiro = can(tenant.role, "finance.read");
+      const podeVerCrm = can(tenant.role, "crm.write");
+      const sales = podeVerVendas
+        ? await sql<Row>`
       select id, number, total, sold_at, status from sales
       where customer_id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       order by sold_at desc limit 50
     `
-      : [];
-    const products = podeVerVendas
-      ? await sql<Row>`
+        : [];
+      const products = podeVerVendas
+        ? await sql<Row>`
       select si.description,
              sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
              sum(si.total - coalesce(ret.returned_amount,0)) as total
@@ -379,26 +384,26 @@ export const getCustomerFn = createServerFn({ method: "POST" })
       order by total desc
       limit 20
     `
-      : [];
-    const receivables = podeVerFinanceiro
-      ? await sql<Row>`
+        : [];
+      const receivables = podeVerFinanceiro
+        ? await sql<Row>`
       select * from accounts_receivable
       where customer_id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       order by due_date
     `
-      : [];
-    const notes = podeVerCrm
-      ? await sql<Row>`
+        : [];
+      const notes = podeVerCrm
+        ? await sql<Row>`
       select * from customer_notes where customer_id = ${data.id} and company_id = ${tenant.companyId} order by created_at desc limit 30
     `
-      : [];
-    const tasks = podeVerCrm
-      ? await sql<Row>`
+        : [];
+      const tasks = podeVerCrm
+        ? await sql<Row>`
       select * from crm_tasks where customer_id = ${data.id} and company_id = ${tenant.companyId} order by created_at desc
     `
-      : [];
-    const stats = podeVerVendas
-      ? await sql<{ total: string | number; n: number; avg: string | number }>`
+        : [];
+      const stats = podeVerVendas
+        ? await sql<{ total: string | number; n: number; avg: string | number }>`
       select coalesce(sum(sales.total - coalesce(ret.returned_revenue,0)),0) as total,
              count(*)::int as n,
              coalesce(avg(sales.total - coalesce(ret.returned_revenue,0)),0) as avg
@@ -412,60 +417,61 @@ export const getCustomerFn = createServerFn({ method: "POST" })
       where customer_id = ${data.id} and company_id = ${tenant.companyId}
         and status in ('finalizada','devolvida_parcial') and deleted_at is null
     `
-      : [];
-    return dump({
-      customer: {
-        id: num(customer.id),
-        kind: String(customer.kind ?? "pf"),
-        name: String(customer.name ?? ""),
-        tradeName: customer.trade_name == null ? null : String(customer.trade_name),
-        document: customer.document == null ? null : String(customer.document),
-        email: customer.email == null ? null : String(customer.email),
-        phone: customer.phone == null ? null : String(customer.phone),
-        city: customer.city == null ? null : String(customer.city),
-        state: customer.state == null ? null : String(customer.state),
-        address: customer.address == null ? null : String(customer.address),
-        creditLimit: num(customer.credit_limit),
-        notes: customer.notes == null ? null : String(customer.notes),
-        crmStage: String(customer.crm_stage ?? "novo"),
-        sellerId: customer.seller_id == null ? null : num(customer.seller_id),
-      },
-      sales: sales.map((s) => ({
-        id: num(s.id),
-        number: num(s.number),
-        total: num(s.total),
-        soldAt: String(s.sold_at ?? ""),
-        status: String(s.status ?? ""),
-      })),
-      products: products.map((p) => ({
-        description: String(p.description ?? ""),
-        qty: num(p.qty),
-        total: num(p.total),
-      })),
-      receivables: receivables.map((r) => ({
-        id: num(r.id),
-        description: String(r.description ?? ""),
-        dueDate: String(r.due_date ?? ""),
-        amount: num(r.amount),
-        received: num(r.received_amount),
-        status: String(r.status ?? ""),
-      })),
-      notes: notes.map((n) => ({
-        id: num(n.id),
-        body: String(n.body ?? ""),
-        createdAt: String(n.created_at ?? ""),
-      })),
-      tasks: tasks.map((t) => ({
-        id: num(t.id),
-        title: String(t.title ?? ""),
-        dueAt: t.due_at == null ? null : String(t.due_at),
-        doneAt: t.done_at == null ? null : String(t.done_at),
-      })),
-      stats: {
-        total: num(stats[0]?.total),
-        count: num(stats[0]?.n),
-        avg: num(stats[0]?.avg),
-      },
+        : [];
+      return dump({
+        customer: {
+          id: num(customer.id),
+          kind: String(customer.kind ?? "pf"),
+          name: String(customer.name ?? ""),
+          tradeName: customer.trade_name == null ? null : String(customer.trade_name),
+          document: customer.document == null ? null : String(customer.document),
+          email: customer.email == null ? null : String(customer.email),
+          phone: customer.phone == null ? null : String(customer.phone),
+          city: customer.city == null ? null : String(customer.city),
+          state: customer.state == null ? null : String(customer.state),
+          address: customer.address == null ? null : String(customer.address),
+          creditLimit: num(customer.credit_limit),
+          notes: customer.notes == null ? null : String(customer.notes),
+          crmStage: String(customer.crm_stage ?? "novo"),
+          sellerId: customer.seller_id == null ? null : num(customer.seller_id),
+        },
+        sales: sales.map((s) => ({
+          id: num(s.id),
+          number: num(s.number),
+          total: num(s.total),
+          soldAt: String(s.sold_at ?? ""),
+          status: String(s.status ?? ""),
+        })),
+        products: products.map((p) => ({
+          description: String(p.description ?? ""),
+          qty: num(p.qty),
+          total: num(p.total),
+        })),
+        receivables: receivables.map((r) => ({
+          id: num(r.id),
+          description: String(r.description ?? ""),
+          dueDate: String(r.due_date ?? ""),
+          amount: num(r.amount),
+          received: num(r.received_amount),
+          status: String(r.status ?? ""),
+        })),
+        notes: notes.map((n) => ({
+          id: num(n.id),
+          body: String(n.body ?? ""),
+          createdAt: String(n.created_at ?? ""),
+        })),
+        tasks: tasks.map((t) => ({
+          id: num(t.id),
+          title: String(t.title ?? ""),
+          dueAt: t.due_at == null ? null : String(t.due_at),
+          doneAt: t.done_at == null ? null : String(t.done_at),
+        })),
+        stats: {
+          total: num(stats[0]?.total),
+          count: num(stats[0]?.n),
+          avg: num(stats[0]?.avg),
+        },
+      });
     });
   });
 
@@ -534,58 +540,59 @@ export const saveCustomerFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "customers.write");
-    await assertOwned(sql, tenant.companyId, "sellers", data.sellerId);
-    await assertFreeDocument(
-      sql,
-      "customers",
-      tenant.companyId,
-      data.document,
-      data.id,
-      "um cliente",
-    );
-    if (data.id) {
-      const [cur] = await sql<Row>`
+    return sql.transaction(async (sql) => {
+      await assertOwned(sql, tenant.companyId, "sellers", data.sellerId);
+      await assertFreeDocument(
+        sql,
+        "customers",
+        tenant.companyId,
+        data.document,
+        data.id,
+        "um cliente",
+      );
+      if (data.id) {
+        const [cur] = await sql<Row>`
         select * from customers
         where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       `;
-      if (!cur) throw new Error("Cliente não encontrado.");
-      const tradeName = data.tradeName === undefined ? (cur.trade_name ?? null) : data.tradeName;
-      const document = data.document === undefined ? (cur.document ?? null) : data.document;
-      const ie = data.ie === undefined ? (cur.ie ?? null) : data.ie;
-      const rg = data.rg === undefined ? (cur.rg ?? null) : data.rg;
-      const email = data.email === undefined ? (cur.email ?? null) : data.email;
-      const phone = data.phone === undefined ? (cur.phone ?? null) : data.phone;
-      const whatsapp = data.whatsapp === undefined ? (cur.whatsapp ?? null) : data.whatsapp;
-      const address = data.address === undefined ? (cur.address ?? null) : data.address;
-      const city = data.city === undefined ? (cur.city ?? null) : data.city;
-      const state = data.state === undefined ? (cur.state ?? null) : data.state;
-      const zip = data.zip === undefined ? (cur.zip ?? null) : data.zip;
-      const notes = data.notes === undefined ? (cur.notes ?? null) : data.notes;
-      const creditLimit = data.creditLimit ?? num(cur.credit_limit);
-      const sellerId = data.sellerId === undefined ? (cur.seller_id ?? null) : data.sellerId;
-      const before = {
-        name: cur.name,
-        tradeName: cur.trade_name ?? null,
-        document: cur.document ?? null,
-        email: cur.email ?? null,
-        phone: cur.phone ?? null,
-        address: cur.address ?? null,
-        city: cur.city ?? null,
-        state: cur.state ?? null,
-        creditLimit: num(cur.credit_limit),
-      };
-      const after = {
-        name: data.name,
-        tradeName,
-        document,
-        email,
-        phone,
-        address,
-        city,
-        state,
-        creditLimit,
-      };
-      /*
+        if (!cur) throw new Error("Cliente não encontrado.");
+        const tradeName = data.tradeName === undefined ? (cur.trade_name ?? null) : data.tradeName;
+        const document = data.document === undefined ? (cur.document ?? null) : data.document;
+        const ie = data.ie === undefined ? (cur.ie ?? null) : data.ie;
+        const rg = data.rg === undefined ? (cur.rg ?? null) : data.rg;
+        const email = data.email === undefined ? (cur.email ?? null) : data.email;
+        const phone = data.phone === undefined ? (cur.phone ?? null) : data.phone;
+        const whatsapp = data.whatsapp === undefined ? (cur.whatsapp ?? null) : data.whatsapp;
+        const address = data.address === undefined ? (cur.address ?? null) : data.address;
+        const city = data.city === undefined ? (cur.city ?? null) : data.city;
+        const state = data.state === undefined ? (cur.state ?? null) : data.state;
+        const zip = data.zip === undefined ? (cur.zip ?? null) : data.zip;
+        const notes = data.notes === undefined ? (cur.notes ?? null) : data.notes;
+        const creditLimit = data.creditLimit ?? num(cur.credit_limit);
+        const sellerId = data.sellerId === undefined ? (cur.seller_id ?? null) : data.sellerId;
+        const before = {
+          name: cur.name,
+          tradeName: cur.trade_name ?? null,
+          document: cur.document ?? null,
+          email: cur.email ?? null,
+          phone: cur.phone ?? null,
+          address: cur.address ?? null,
+          city: cur.city ?? null,
+          state: cur.state ?? null,
+          creditLimit: num(cur.credit_limit),
+        };
+        const after = {
+          name: data.name,
+          tradeName,
+          document,
+          email,
+          phone,
+          address,
+          city,
+          state,
+          creditLimit,
+        };
+        /*
         crm_stage = coalesce(novo, o que ja tinha), nunca um valor fixo.
         `crmStage` e opcional no validador (so o painel do CRM manda, com o
         estagio atual do proprio cliente) -- quem edita telefone/endereco
@@ -598,7 +605,7 @@ export const saveCustomerFn = createServerFn({ method: "POST" })
         omitir -- e a proxima tela que editar cliente sem mexer no CRM ia
         cair nesta mesma armadilha.
       */
-      await sql`
+        await sql`
         update customers set kind = ${data.kind}, name = ${data.name}, trade_name = ${tradeName},
           document = ${document}, ie = ${ie}, rg = ${rg},
           birth_date = coalesce(${data.birthDate ?? null}, birth_date), email = ${email}, phone = ${phone},
@@ -608,10 +615,10 @@ export const saveCustomerFn = createServerFn({ method: "POST" })
           seller_id = ${sellerId}, updated_at = now()
         where id = ${data.id} and company_id = ${tenant.companyId}
       `;
-      await auditUpdate(sql, tenant, "customer", data.id, before, after);
-      return { id: data.id };
-    }
-    const [row] = await sql<{ id: number }>`
+        await auditUpdate(sql, tenant, "customer", data.id, before, after);
+        return { id: data.id };
+      }
+      const [row] = await sql<{ id: number }>`
       insert into customers (
         company_id, kind, name, trade_name, document, ie, rg, birth_date, email, phone, whatsapp,
         address, city, state, zip, credit_limit, notes, crm_stage, seller_id
@@ -622,11 +629,12 @@ export const saveCustomerFn = createServerFn({ method: "POST" })
         ${data.creditLimit ?? 0}, ${data.notes ?? null}, ${data.crmStage ?? "novo"}, ${data.sellerId ?? null}
       ) returning id
     `;
-    await audit(sql, tenant, "create", "customer", row!.id, null, {
-      name: data.name,
-      creditLimit: data.creditLimit ?? 0,
+      await audit(sql, tenant, "create", "customer", row!.id, null, {
+        name: data.name,
+        creditLimit: data.creditLimit ?? 0,
+      });
+      return { id: row!.id };
     });
-    return { id: row!.id };
   });
 
 export const addCustomerNoteFn = createServerFn({ method: "POST" })
@@ -638,26 +646,28 @@ export const addCustomerNoteFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "crm.write");
-    // O customerId vinha cru do cliente direto para o insert -- era o unico
-    // lugar, entre as 94 server functions, onde um id externo entrava numa
-    // escrita sem conferir o dono. A nota nascia carimbada com a empresa de
-    // quem escreveu, mas apontando para um cliente que podia ser de outra
-    // (e o sucesso/erro do insert ainda revelava se aquele id existe).
-    const [cliente] = await sql<{ id: number }>`
+    return sql.transaction(async (sql) => {
+      // O customerId vinha cru do cliente direto para o insert -- era o unico
+      // lugar, entre as 94 server functions, onde um id externo entrava numa
+      // escrita sem conferir o dono. A nota nascia carimbada com a empresa de
+      // quem escreveu, mas apontando para um cliente que podia ser de outra
+      // (e o sucesso/erro do insert ainda revelava se aquele id existe).
+      const [cliente] = await sql<{ id: number }>`
       select id from customers
       where id = ${data.customerId} and company_id = ${tenant.companyId} and deleted_at is null
     `;
-    if (!cliente) throw new Error("Cliente não encontrado.");
-    const [row] = await sql<{ id: number }>`
+      if (!cliente) throw new Error("Cliente não encontrado.");
+      const [row] = await sql<{ id: number }>`
       insert into customer_notes (company_id, customer_id, user_id, body)
       values (${tenant.companyId}, ${cliente.id}, ${tenant.userId}, ${data.body})
       returning id
     `;
-    await audit(sql, tenant, "create", "customer_note", row!.id, null, {
-      customerId: cliente.id,
-      body: data.body,
+      await audit(sql, tenant, "create", "customer_note", row!.id, null, {
+        customerId: cliente.id,
+        body: data.body,
+      });
+      return { ok: true };
     });
-    return { ok: true };
   });
 
 export const saveCrmTaskFn = createServerFn({ method: "POST" })
@@ -669,18 +679,20 @@ export const saveCrmTaskFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "crm.write");
-    await assertOwned(sql, tenant.companyId, "customers", data.customerId);
-    const [row] = await sql<{ id: number }>`
+    return sql.transaction(async (sql) => {
+      await assertOwned(sql, tenant.companyId, "customers", data.customerId);
+      const [row] = await sql<{ id: number }>`
       insert into crm_tasks (company_id, customer_id, user_id, title, due_at)
       values (${tenant.companyId}, ${data.customerId}, ${tenant.userId}, ${data.title}, ${data.dueAt ?? null})
       returning id
     `;
-    await audit(sql, tenant, "create", "crm_task", row!.id, null, {
-      customerId: data.customerId,
-      title: data.title,
-      dueAt: data.dueAt ?? null,
+      await audit(sql, tenant, "create", "crm_task", row!.id, null, {
+        customerId: data.customerId,
+        title: data.title,
+        dueAt: data.dueAt ?? null,
+      });
+      return { ok: true };
     });
-    return { ok: true };
   });
 
 export const toggleCrmTaskFn = createServerFn({ method: "POST" })
@@ -692,23 +704,25 @@ export const toggleCrmTaskFn = createServerFn({ method: "POST" })
     // certo (nao vazava entre lojas), mas qualquer papel autenticado podia
     // concluir/reabrir tarefa de CRM -- inclusive os que nem enxergam a tela.
     assertCan(tenant.role, "crm.write");
-    const [before] = await sql<{ done_at: string | null }>`
+    return sql.transaction(async (sql) => {
+      const [before] = await sql<{ done_at: string | null }>`
       select done_at from crm_tasks where id = ${data.id} and company_id = ${tenant.companyId}
     `;
-    if (!before) throw new Error("Tarefa não encontrada.");
-    await sql`
+      if (!before) throw new Error("Tarefa não encontrada.");
+      await sql`
       update crm_tasks set done_at = ${data.done ? new Date().toISOString() : null}
       where id = ${data.id} and company_id = ${tenant.companyId}
     `;
-    await auditUpdate(
-      sql,
-      tenant,
-      "crm_task",
-      data.id,
-      { done: before.done_at != null },
-      { done: data.done },
-    );
-    return { ok: true };
+      await auditUpdate(
+        sql,
+        tenant,
+        "crm_task",
+        data.id,
+        { done: before.done_at != null },
+        { done: data.done },
+      );
+      return { ok: true };
+    });
   });
 
 export const listCrmTasksFn = createServerFn({ method: "POST" })
@@ -747,23 +761,25 @@ export const moveCrmFn = createServerFn({ method: "POST" })
     // mandar qualquer string: o cliente sumia de toda coluna do funil, sem
     // erro nenhum avisando.
     if (!isCrmStage(data.stage)) throw new Error("Estágio inválido.");
-    const [before] = await sql<{ crm_stage: string }>`
+    return sql.transaction(async (sql) => {
+      const [before] = await sql<{ crm_stage: string }>`
       select crm_stage from customers where id = ${data.customerId} and company_id = ${tenant.companyId}
     `;
-    if (!before) throw new Error("Cliente não encontrado.");
-    await sql`
+      if (!before) throw new Error("Cliente não encontrado.");
+      await sql`
       update customers set crm_stage = ${data.stage}, updated_at = now()
       where id = ${data.customerId} and company_id = ${tenant.companyId}
     `;
-    await auditUpdate(
-      sql,
-      tenant,
-      "customer",
-      data.customerId,
-      { crm_stage: before.crm_stage },
-      { crm_stage: data.stage },
-    );
-    return { ok: true };
+      await auditUpdate(
+        sql,
+        tenant,
+        "customer",
+        data.customerId,
+        { crm_stage: before.crm_stage },
+        { crm_stage: data.stage },
+      );
+      return { ok: true };
+    });
   });
 
 const SUPPLIER_SORT_COLUMNS = {
@@ -789,13 +805,14 @@ export const listSuppliersFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "suppliers.read");
-    const raw = data.q?.trim() || "";
-    // Igual ao listCustomersFn antes do item 64: devolvia o cadastro inteiro
-    // sem limite, usado pra alimentar <select> de fornecedor em Produtos,
-    // Compras e Financeiro -- cresce o cadastro e o <select> (e esta consulta)
-    // crescem sem aviso nenhum.
-    const rows = await sql.query<Row>(
-      `select count(*) over() as total,
+    return sql.transaction(async (sql) => {
+      const raw = data.q?.trim() || "";
+      // Igual ao listCustomersFn antes do item 64: devolvia o cadastro inteiro
+      // sem limite, usado pra alimentar <select> de fornecedor em Produtos,
+      // Compras e Financeiro -- cresce o cadastro e o <select> (e esta consulta)
+      // crescem sem aviso nenhum.
+      const rows = await sql.query<Row>(
+        `select count(*) over() as total,
               s.*,
               -- "Comprado" so conta pedido RECEBIDO: orcamento (cotacao, nunca
               -- virou compra) e cancelado nao tiraram dinheiro do bolso --
@@ -819,22 +836,22 @@ export const listSuppliersFn = createServerFn({ method: "POST" })
           )
         order by ${SUPPLIER_SORT_COLUMNS[data.order.sort]} ${data.order.dir} nulls last, s.id ${data.order.dir}
         limit $5 offset $6`,
-      [
-        tenant.companyId,
-        raw || null,
-        raw ? prefixLike(raw) : null,
-        raw ? ftsPrefix(raw) : "__none__:*",
-        data.page.limit,
-        data.page.offset,
-      ],
-    );
-    // KPIs do filtro atual (mesma busca, sem paginacao) -- mesma lacuna de
-    // Vendas/Clientes/Produtos/Estoque, achada revisando com o usuario.
-    // "A pagar" e o numero que mais importa aqui: quanto a empresa deve no
-    // total pros fornecedores que bateram o filtro, nao so o que coube na
-    // pagina atual.
-    const [kpiRow] = await sql.query<Row>(
-      `select count(*)::int as supplier_count,
+        [
+          tenant.companyId,
+          raw || null,
+          raw ? prefixLike(raw) : null,
+          raw ? ftsPrefix(raw) : "__none__:*",
+          data.page.limit,
+          data.page.offset,
+        ],
+      );
+      // KPIs do filtro atual (mesma busca, sem paginacao) -- mesma lacuna de
+      // Vendas/Clientes/Produtos/Estoque, achada revisando com o usuario.
+      // "A pagar" e o numero que mais importa aqui: quanto a empresa deve no
+      // total pros fornecedores que bateram o filtro, nao so o que coube na
+      // pagina atual.
+      const [kpiRow] = await sql.query<Row>(
+        `select count(*)::int as supplier_count,
               coalesce(sum((select sum(p.total) from purchases p where p.supplier_id = s.id and p.status = 'recebido')), 0) as total_bought,
               coalesce(sum((select sum(ap.amount - ap.paid_amount) from accounts_payable ap
                              where ap.supplier_id = s.id and ap.status in ('pendente','parcial','vencido'))), 0) as open_balance,
@@ -851,38 +868,39 @@ export const listSuppliersFn = createServerFn({ method: "POST" })
             or to_tsvector('simple', coalesce(s.legal_name,'') || ' ' || coalesce(s.trade_name,'')) @@ to_tsquery('simple', $4)
             or s.legal_name ilike ('%' || $2 || '%') or s.trade_name ilike ('%' || $2 || '%')
           )`,
-      [
-        tenant.companyId,
-        raw || null,
-        raw ? prefixLike(raw) : null,
-        raw ? ftsPrefix(raw) : "__none__:*",
-      ],
-    );
-    const kpis = {
-      supplierCount: num(kpiRow?.supplier_count ?? 0),
-      totalBought: num(kpiRow?.total_bought ?? 0),
-      openBalance: num(kpiRow?.open_balance ?? 0),
-      debtorCount: num(kpiRow?.debtor_count ?? 0),
-    };
-    const total = rows.length ? num(rows[0]!.total) : 0;
-    const items = rows.map((r) => ({
-      id: num(r.id),
-      legalName: String(r.legal_name ?? ""),
-      tradeName: r.trade_name == null ? null : String(r.trade_name),
-      document: r.document == null ? null : String(r.document),
-      email: r.email == null ? null : String(r.email),
-      phone: r.phone == null ? null : String(r.phone),
-      whatsapp: r.whatsapp == null ? null : String(r.whatsapp),
-      address: r.address == null ? null : String(r.address),
-      city: r.city == null ? null : String(r.city),
-      state: r.state == null ? null : String(r.state),
-      representative: r.representative == null ? null : String(r.representative),
-      notes: r.notes == null ? null : String(r.notes),
-      totalBought: num(r.total_bought),
-      orders: num(r.orders),
-      openBalance: num(r.open_balance),
-    }));
-    return { items, total, kpis };
+        [
+          tenant.companyId,
+          raw || null,
+          raw ? prefixLike(raw) : null,
+          raw ? ftsPrefix(raw) : "__none__:*",
+        ],
+      );
+      const kpis = {
+        supplierCount: num(kpiRow?.supplier_count ?? 0),
+        totalBought: num(kpiRow?.total_bought ?? 0),
+        openBalance: num(kpiRow?.open_balance ?? 0),
+        debtorCount: num(kpiRow?.debtor_count ?? 0),
+      };
+      const total = rows.length ? num(rows[0]!.total) : 0;
+      const items = rows.map((r) => ({
+        id: num(r.id),
+        legalName: String(r.legal_name ?? ""),
+        tradeName: r.trade_name == null ? null : String(r.trade_name),
+        document: r.document == null ? null : String(r.document),
+        email: r.email == null ? null : String(r.email),
+        phone: r.phone == null ? null : String(r.phone),
+        whatsapp: r.whatsapp == null ? null : String(r.whatsapp),
+        address: r.address == null ? null : String(r.address),
+        city: r.city == null ? null : String(r.city),
+        state: r.state == null ? null : String(r.state),
+        representative: r.representative == null ? null : String(r.representative),
+        notes: r.notes == null ? null : String(r.notes),
+        totalBought: num(r.total_bought),
+        orders: num(r.orders),
+        openBalance: num(r.open_balance),
+      }));
+      return { items, total, kpis };
+    });
   });
 
 export const getSupplierFn = createServerFn({ method: "POST" })
@@ -891,22 +909,23 @@ export const getSupplierFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "suppliers.read");
-    const [supplier] =
-      await sql<Row>`select * from suppliers where id = ${data.id} and company_id = ${tenant.companyId}`;
-    if (!supplier) throw new Error("Fornecedor não encontrado.");
-    const purchases = await sql<Row>`
+    return sql.transaction(async (sql) => {
+      const [supplier] =
+        await sql<Row>`select * from suppliers where id = ${data.id} and company_id = ${tenant.companyId}`;
+      if (!supplier) throw new Error("Fornecedor não encontrado.");
+      const purchases = await sql<Row>`
       select id, number, status, total, created_at, expected_at, received_at
       from purchases
       where supplier_id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       order by created_at desc limit 40
     `;
-    const payables = await sql<Row>`
+      const payables = await sql<Row>`
       select id, description, due_date, amount, paid_amount, status
       from accounts_payable
       where supplier_id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       order by due_date
     `;
-    const products = await sql<Row>`
+      const products = await sql<Row>`
       -- so pedido RECEBIDO: item de orcamento/pedido cancelado nunca foi
       -- comprado de verdade, mesmo raciocinio do stats.total abaixo.
       -- Agrupado por p.id, nao p.name: products.name nao e unico (dois
@@ -921,57 +940,58 @@ export const getSupplierFn = createServerFn({ method: "POST" })
       group by p.id, p.name
       order by times desc limit 15
     `;
-    // Mesma regra do listSuppliersFn: "total" (dinheiro de verdade) so conta
-    // recebido; "n" (pedidos) tambem aceita em andamento, so exclui orcamento
-    // e cancelado -- nenhum dos dois chegou a ser um pedido de verdade.
-    const stats = await sql<{ total: string | number; n: number }>`
+      // Mesma regra do listSuppliersFn: "total" (dinheiro de verdade) so conta
+      // recebido; "n" (pedidos) tambem aceita em andamento, so exclui orcamento
+      // e cancelado -- nenhum dos dois chegou a ser um pedido de verdade.
+      const stats = await sql<{ total: string | number; n: number }>`
       select coalesce(sum(total) filter (where status = 'recebido'), 0) as total,
              count(*) filter (where status not in ('orcamento','cancelado'))::int as n
       from purchases
       where supplier_id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
     `;
-    return dump({
-      supplier: {
-        id: num(supplier.id),
-        legalName: String(supplier.legal_name ?? ""),
-        tradeName: supplier.trade_name == null ? null : String(supplier.trade_name),
-        document: supplier.document == null ? null : String(supplier.document),
-        email: supplier.email == null ? null : String(supplier.email),
-        phone: supplier.phone == null ? null : String(supplier.phone),
-        whatsapp: supplier.whatsapp == null ? null : String(supplier.whatsapp),
-        address: supplier.address == null ? null : String(supplier.address),
-        city: supplier.city == null ? null : String(supplier.city),
-        state: supplier.state == null ? null : String(supplier.state),
-        zip: supplier.zip == null ? null : String(supplier.zip),
-        representative: supplier.representative == null ? null : String(supplier.representative),
-        notes: supplier.notes == null ? null : String(supplier.notes),
-      },
-      purchases: purchases.map((p) => ({
-        id: num(p.id),
-        number: num(p.number),
-        status: String(p.status ?? ""),
-        total: num(p.total),
-        createdAt: String(p.created_at ?? ""),
-        expectedAt: p.expected_at == null ? null : String(p.expected_at),
-        receivedAt: p.received_at == null ? null : String(p.received_at),
-      })),
-      payables: payables.map((r) => ({
-        id: num(r.id),
-        description: String(r.description ?? ""),
-        dueDate: String(r.due_date ?? ""),
-        amount: num(r.amount),
-        paid: num(r.paid_amount),
-        status: String(r.status ?? ""),
-      })),
-      products: products.map((p) => ({
-        name: String(p.name ?? ""),
-        times: num(p.times),
-        total: num(p.total),
-      })),
-      stats: {
-        total: num(stats[0]?.total),
-        count: num(stats[0]?.n),
-      },
+      return dump({
+        supplier: {
+          id: num(supplier.id),
+          legalName: String(supplier.legal_name ?? ""),
+          tradeName: supplier.trade_name == null ? null : String(supplier.trade_name),
+          document: supplier.document == null ? null : String(supplier.document),
+          email: supplier.email == null ? null : String(supplier.email),
+          phone: supplier.phone == null ? null : String(supplier.phone),
+          whatsapp: supplier.whatsapp == null ? null : String(supplier.whatsapp),
+          address: supplier.address == null ? null : String(supplier.address),
+          city: supplier.city == null ? null : String(supplier.city),
+          state: supplier.state == null ? null : String(supplier.state),
+          zip: supplier.zip == null ? null : String(supplier.zip),
+          representative: supplier.representative == null ? null : String(supplier.representative),
+          notes: supplier.notes == null ? null : String(supplier.notes),
+        },
+        purchases: purchases.map((p) => ({
+          id: num(p.id),
+          number: num(p.number),
+          status: String(p.status ?? ""),
+          total: num(p.total),
+          createdAt: String(p.created_at ?? ""),
+          expectedAt: p.expected_at == null ? null : String(p.expected_at),
+          receivedAt: p.received_at == null ? null : String(p.received_at),
+        })),
+        payables: payables.map((r) => ({
+          id: num(r.id),
+          description: String(r.description ?? ""),
+          dueDate: String(r.due_date ?? ""),
+          amount: num(r.amount),
+          paid: num(r.paid_amount),
+          status: String(r.status ?? ""),
+        })),
+        products: products.map((p) => ({
+          name: String(p.name ?? ""),
+          times: num(p.times),
+          total: num(p.total),
+        })),
+        stats: {
+          total: num(stats[0]?.total),
+          count: num(stats[0]?.n),
+        },
+      });
     });
   });
 
@@ -1017,33 +1037,34 @@ export const saveSupplierFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "suppliers.write");
-    await assertFreeDocument(
-      sql,
-      "suppliers",
-      tenant.companyId,
-      data.document,
-      data.id,
-      "um fornecedor",
-    );
-    if (data.id) {
-      const [cur] = await sql<Row>`
+    return sql.transaction(async (sql) => {
+      await assertFreeDocument(
+        sql,
+        "suppliers",
+        tenant.companyId,
+        data.document,
+        data.id,
+        "um fornecedor",
+      );
+      if (data.id) {
+        const [cur] = await sql<Row>`
         select * from suppliers
         where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       `;
-      if (!cur) throw new Error("Fornecedor não encontrado.");
-      const tradeName = data.tradeName === undefined ? (cur.trade_name ?? null) : data.tradeName;
-      const document = data.document === undefined ? (cur.document ?? null) : data.document;
-      const email = data.email === undefined ? (cur.email ?? null) : data.email;
-      const phone = data.phone === undefined ? (cur.phone ?? null) : data.phone;
-      const whatsapp = data.whatsapp === undefined ? (cur.whatsapp ?? null) : data.whatsapp;
-      const address = data.address === undefined ? (cur.address ?? null) : data.address;
-      const city = data.city === undefined ? (cur.city ?? null) : data.city;
-      const state = data.state === undefined ? (cur.state ?? null) : data.state;
-      const zip = data.zip === undefined ? (cur.zip ?? null) : data.zip;
-      const representative =
-        data.representative === undefined ? (cur.representative ?? null) : data.representative;
-      const notes = data.notes === undefined ? (cur.notes ?? null) : data.notes;
-      await sql`
+        if (!cur) throw new Error("Fornecedor não encontrado.");
+        const tradeName = data.tradeName === undefined ? (cur.trade_name ?? null) : data.tradeName;
+        const document = data.document === undefined ? (cur.document ?? null) : data.document;
+        const email = data.email === undefined ? (cur.email ?? null) : data.email;
+        const phone = data.phone === undefined ? (cur.phone ?? null) : data.phone;
+        const whatsapp = data.whatsapp === undefined ? (cur.whatsapp ?? null) : data.whatsapp;
+        const address = data.address === undefined ? (cur.address ?? null) : data.address;
+        const city = data.city === undefined ? (cur.city ?? null) : data.city;
+        const state = data.state === undefined ? (cur.state ?? null) : data.state;
+        const zip = data.zip === undefined ? (cur.zip ?? null) : data.zip;
+        const representative =
+          data.representative === undefined ? (cur.representative ?? null) : data.representative;
+        const notes = data.notes === undefined ? (cur.notes ?? null) : data.notes;
+        await sql`
         update suppliers set legal_name = ${data.legalName}, trade_name = ${tradeName},
           document = ${document}, email = ${email}, phone = ${phone},
           whatsapp = ${whatsapp}, address = ${address}, city = ${city},
@@ -1051,48 +1072,48 @@ export const saveSupplierFn = createServerFn({ method: "POST" })
           notes = ${notes}, updated_at = now()
         where id = ${data.id} and company_id = ${tenant.companyId}
       `;
-      await auditUpdate(
-        sql,
-        tenant,
-        "supplier",
-        data.id,
-        {
-          name: cur.legal_name,
-          tradeName: cur.trade_name ?? null,
-          document: cur.document ?? null,
-          email: cur.email ?? null,
-          phone: cur.phone ?? null,
-          representative: cur.representative ?? null,
-          address: cur.address ?? null,
-          city: cur.city ?? null,
-          state: cur.state ?? null,
-        },
-        {
-          name: data.legalName,
-          tradeName,
-          document,
-          email,
-          phone,
-          representative,
-          address,
-          city,
-          state,
-        },
-      );
-      return { id: data.id };
-    }
-    const snapshot = {
-      name: data.legalName,
-      tradeName: data.tradeName ?? null,
-      document: data.document ?? null,
-      email: data.email ?? null,
-      phone: data.phone ?? null,
-      representative: data.representative ?? null,
-      address: data.address ?? null,
-      city: data.city ?? null,
-      state: data.state ?? null,
-    };
-    const [row] = await sql<{ id: number }>`
+        await auditUpdate(
+          sql,
+          tenant,
+          "supplier",
+          data.id,
+          {
+            name: cur.legal_name,
+            tradeName: cur.trade_name ?? null,
+            document: cur.document ?? null,
+            email: cur.email ?? null,
+            phone: cur.phone ?? null,
+            representative: cur.representative ?? null,
+            address: cur.address ?? null,
+            city: cur.city ?? null,
+            state: cur.state ?? null,
+          },
+          {
+            name: data.legalName,
+            tradeName,
+            document,
+            email,
+            phone,
+            representative,
+            address,
+            city,
+            state,
+          },
+        );
+        return { id: data.id };
+      }
+      const snapshot = {
+        name: data.legalName,
+        tradeName: data.tradeName ?? null,
+        document: data.document ?? null,
+        email: data.email ?? null,
+        phone: data.phone ?? null,
+        representative: data.representative ?? null,
+        address: data.address ?? null,
+        city: data.city ?? null,
+        state: data.state ?? null,
+      };
+      const [row] = await sql<{ id: number }>`
       insert into suppliers (
         company_id, legal_name, trade_name, document, email, phone, whatsapp, address, city, state, zip, representative, notes
       ) values (
@@ -1101,8 +1122,9 @@ export const saveSupplierFn = createServerFn({ method: "POST" })
         ${data.zip ?? null}, ${data.representative ?? null}, ${data.notes ?? null}
       ) returning id
     `;
-    await audit(sql, tenant, "create", "supplier", row!.id, null, snapshot);
-    return { id: row!.id };
+      await audit(sql, tenant, "create", "supplier", row!.id, null, snapshot);
+      return { id: row!.id };
+    });
   });
 
 export const listSellersFn = createServerFn({ method: "GET" })
@@ -1210,91 +1232,94 @@ export const saveSellerFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "sellers.write");
-    await assertStoreOptional(sql, tenant, data.storeId);
-    await assertFreeDocument(
-      sql,
-      "sellers",
-      tenant.companyId,
-      data.document,
-      data.id,
-      "um vendedor",
-    );
-    const taxRegime =
-      data.taxRegime && ["none", "clt", "autonomo", "mei", "pj"].includes(data.taxRegime)
-        ? data.taxRegime
-        : "none";
-    // Math.max(0, Number(x) || 0) deixava passar Infinity (Number("1e999")
-    // e truthy) e qualquer numero gigante digitado por engano -- o valor vai
-    // direto pra base do calculo de INSS/IRRF da comissao, entao um erro de
-    // digitacao aqui distorce o liquido de TODA comissao do vendedor, calado.
-    // `dependents` tinha exatamente o mesmo padrao logo abaixo do comentario
-    // que o descreve -- corrigido pra fazer igual ao salario.
-    const monthlySalary =
-      data.monthlySalary == null
-        ? 0
-        : requireRange(data.monthlySalary, "Salário mensal", 0, 999_999_999);
-    const dependents =
-      data.dependents == null ? 0 : Math.floor(requireRange(data.dependents, "Dependentes", 0, 30));
-    const issRate =
-      data.issRate == null || data.issRate === undefined ? null : clampIss(data.issRate);
-    const document = data.document ?? null;
-    const storeName = async (id: unknown) => {
-      if (id == null) return null;
-      const [st] = await sql<{ name: string }>`
+    return sql.transaction(async (sql) => {
+      await assertStoreOptional(sql, tenant, data.storeId);
+      await assertFreeDocument(
+        sql,
+        "sellers",
+        tenant.companyId,
+        data.document,
+        data.id,
+        "um vendedor",
+      );
+      const taxRegime =
+        data.taxRegime && ["none", "clt", "autonomo", "mei", "pj"].includes(data.taxRegime)
+          ? data.taxRegime
+          : "none";
+      // Math.max(0, Number(x) || 0) deixava passar Infinity (Number("1e999")
+      // e truthy) e qualquer numero gigante digitado por engano -- o valor vai
+      // direto pra base do calculo de INSS/IRRF da comissao, entao um erro de
+      // digitacao aqui distorce o liquido de TODA comissao do vendedor, calado.
+      // `dependents` tinha exatamente o mesmo padrao logo abaixo do comentario
+      // que o descreve -- corrigido pra fazer igual ao salario.
+      const monthlySalary =
+        data.monthlySalary == null
+          ? 0
+          : requireRange(data.monthlySalary, "Salário mensal", 0, 999_999_999);
+      const dependents =
+        data.dependents == null
+          ? 0
+          : Math.floor(requireRange(data.dependents, "Dependentes", 0, 30));
+      const issRate =
+        data.issRate == null || data.issRate === undefined ? null : clampIss(data.issRate);
+      const document = data.document ?? null;
+      const storeName = async (id: unknown) => {
+        if (id == null) return null;
+        const [st] = await sql<{ name: string }>`
         select name from stores where id = ${id as number} and company_id = ${tenant.companyId}
       `;
-      return st?.name ?? null;
-    };
-    if (data.id) {
-      const [cur] = await sql<Row>`
+        return st?.name ?? null;
+      };
+      if (data.id) {
+        const [cur] = await sql<Row>`
         select * from sellers
         where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
       `;
-      if (!cur) throw new Error("Vendedor não encontrado.");
-      // isActive omitido nao pode reativar quem foi desligado.
-      const isActive = data.isActive ?? Boolean(cur.is_active);
-      await sql`
+        if (!cur) throw new Error("Vendedor não encontrado.");
+        // isActive omitido nao pode reativar quem foi desligado.
+        const isActive = data.isActive ?? Boolean(cur.is_active);
+        await sql`
         update sellers set name = ${data.name}, email = ${data.email ?? null}, phone = ${data.phone ?? null},
           document = ${document},
           commission_pct = ${data.commissionPct}, store_id = ${data.storeId ?? null}, is_active = ${isActive},
           tax_regime = ${taxRegime}, monthly_salary = ${monthlySalary}, dependents = ${dependents}, iss_rate = ${issRate}
         where id = ${data.id} and company_id = ${tenant.companyId}
       `;
-      await auditUpdate(
-        sql,
-        tenant,
-        "seller",
-        data.id,
-        {
-          name: cur.name,
-          email: cur.email ?? null,
-          phone: cur.phone ?? null,
-          document: cur.document ?? null,
-          commissionPct: num(cur.commission_pct),
-          store: await storeName(cur.store_id),
-          taxRegime: cur.tax_regime ?? "none",
-          monthlySalary: num(cur.monthly_salary),
-          dependents: num(cur.dependents),
-          issRate: cur.iss_rate == null ? null : num(cur.iss_rate),
-          isActive: Boolean(cur.is_active),
-        },
-        {
-          name: data.name,
-          email: data.email ?? null,
-          phone: data.phone ?? null,
-          document,
-          commissionPct: data.commissionPct,
-          store: await storeName(data.storeId),
-          taxRegime,
-          monthlySalary,
-          dependents,
-          issRate,
-          isActive,
-        },
-      );
-      return { id: data.id };
-    }
-    const [row] = await sql<{ id: number }>`
+        await auditUpdate(
+          sql,
+          tenant,
+          "seller",
+          data.id,
+          {
+            name: cur.name,
+            email: cur.email ?? null,
+            phone: cur.phone ?? null,
+            document: cur.document ?? null,
+            commissionPct: num(cur.commission_pct),
+            store: await storeName(cur.store_id),
+            taxRegime: cur.tax_regime ?? "none",
+            monthlySalary: num(cur.monthly_salary),
+            dependents: num(cur.dependents),
+            issRate: cur.iss_rate == null ? null : num(cur.iss_rate),
+            isActive: Boolean(cur.is_active),
+          },
+          {
+            name: data.name,
+            email: data.email ?? null,
+            phone: data.phone ?? null,
+            document,
+            commissionPct: data.commissionPct,
+            store: await storeName(data.storeId),
+            taxRegime,
+            monthlySalary,
+            dependents,
+            issRate,
+            isActive,
+          },
+        );
+        return { id: data.id };
+      }
+      const [row] = await sql<{ id: number }>`
       insert into sellers (
         company_id, name, email, phone, document, commission_pct, store_id,
         tax_regime, monthly_salary, dependents, iss_rate
@@ -1305,10 +1330,11 @@ export const saveSellerFn = createServerFn({ method: "POST" })
       )
       returning id
     `;
-    await audit(sql, tenant, "create", "seller", row!.id, null, {
-      name: data.name,
-      commissionPct: data.commissionPct,
-      store: await storeName(data.storeId),
+      await audit(sql, tenant, "create", "seller", row!.id, null, {
+        name: data.name,
+        commissionPct: data.commissionPct,
+        store: await storeName(data.storeId),
+      });
+      return { id: row!.id };
     });
-    return { id: row!.id };
   });
