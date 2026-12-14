@@ -10651,6 +10651,77 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      deployment de Preview do Vercel, em 3 pontos de medição (baseline,
      pós-plumbing, pós-RLS completo). Ainda não iniciada.
 
+217. **Fase 3 (teste de carga real) — COMPLETA. P3b inteiro fechado.**
+     Rodou contra uma branch Neon descartável (`loadtest-fase3`,
+     `br-snowy-fire-b7n8ou5y`, expira "Never" -- apagar manualmente
+     quando não precisar mais) + deployment de Preview do Vercel da
+     branch `loadtest/fase3`. Harness em `loadtest/` (Node puro, sem
+     k6 -- ver decisão abaixo).
+
+     **Troca k6 → Node puro**: k6 nunca instalou de forma confiável no
+     ambiente (winget travou presa num lock). Em vez disso,
+     `loadtest/run.mjs` usa `fetch` nativo do Node: cookie jar por
+     sessão sintética, cadastro via Better Auth (`/api/auth/sign-up/email`,
+     JSON puro, sem passar pelo path com hash do `createServerFn`),
+     ramp de VUs batendo em rotas de página reais (SSR exercita
+     `requireTenant` + RLS em tudo que a página lê). Resultado
+     equivalente ao que o k6 daria, sem a dependência externa.
+
+     **Achado caro, guardar para a próxima vez**: env var do Vercel do
+     tipo **"Secret" (sensitive)** escopada por `--git-branch` **não
+     chega no runtime nem no build** do Preview -- fica configurada
+     certinho no painel/API (`gitBranch` correto, tudo certo), mas
+     `process.env` fica vazio tanto no build (`migrate.mjs` loga
+     "DATABASE_URL not set") quanto no runtime (app cai no fallback
+     PGLite). Confirmado isolando com um log temporário de booleanos
+     (`hasDatabaseUrl` etc.) comparando com os vars tipo "plain" (que
+     funcionam normalmente). A Vercel também recusa converter o tipo
+     depois de criada (`PATCH .../env/{id}` → 400 "You cannot change
+     the type of a Sensitive Environment Variable"). **Correção**: criar
+     como tipo **"Config" (encrypted)** desde o início -- pelo painel
+     web, não pela CLI (a CLI força "Secret" sozinha pra chaves com
+     cara de credencial, tipo `DATABASE_URL`/`MIGRATE_DATABASE_URL`,
+     mesmo escolhendo "Config" no menu interativo). No painel, o fluxo
+     certo pra tirar "Production" e deixar só a branch específica é:
+     abrir "Environments" → desmarcar Production clicando na LINHA
+     (texto), não no ícone do checkbox (o ícone sozinho não registra o
+     clique nesse componente) → "< voltar" → "Preview Branches" →
+     buscar e marcar a branch.
+
+     Segundo achado: `BETTER_AUTH_URL` também precisa existir pro
+     Preview (escopada à branch) -- sem ela, `trustedOrigins` do Better
+     Auth cai no allowlist de sandbox (`*.grok-sandbox.com`, outro
+     mecanismo de preview, não o do Vercel) e todo POST de
+     sign-up/sign-in leva 403 "Invalid origin". Essa não é segredo,
+     deu pra criar direto pela API sem passar pelo usuário.
+
+     **Resultado** (12 tenants sintéticos, 11 criados -- 1 colidiu com
+     um teste anterior --, rampa 5→15→30 VUs simultâneos por 30s cada,
+     batendo em Dashboard/Vendas/Estoque/Financeiro/Clientes):
+     ```
+     7.740 requisições, 0 erros (0,0%)
+     p50 184ms · p95 258ms · p99 318ms · máx 763ms
+     ```
+     Latência estável entre as 5 rotas e entre os 3 estágios de carga
+     -- nenhum sinal de degradação ao escalar de 5 para 30 VUs. Confirma
+     a hipótese do plano: a checagem de política RLS em cima de
+     `company_id` (já indexado em toda tabela) é essencialmente grátis
+     sob concorrência real.
+
+     **P3b (RLS + teste de carga) está fechado.** Pendências de limpeza,
+     nenhuma bloqueante:
+     - Apagar a branch Neon `loadtest-fase3` quando não for mais
+       precisar rodar o harness de novo (hoje não expira sozinha).
+     - A branch git `loadtest/fase3` e as env vars escopadas a ela
+       podem ficar como estão (não afetam `main`/produção) ou serem
+       removidas -- o harness (`loadtest/run.mjs` e `loadtest/lib/`)
+       vale a pena trazer pra `main` via PR normal, é só ferramenta.
+     - Item de limpeza opcional de antes (HANDOFF item 210): envolver os
+       `sql.query()` soltos de `reports.ts`/`insight.ts`/`party.ts` num
+       `sql.transaction()`. Ainda não medido à parte; o teste de carga
+       acima não isolou esse custo especificamente porque as 5 rotas
+       testadas não passam pesado por esses arquivos.
+
 ## Como a próxima IA deve trabalhar
 
 - Mudança pequena e verificável; `npm run typecheck` depois de TS.
