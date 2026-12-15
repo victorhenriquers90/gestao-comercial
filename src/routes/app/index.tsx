@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -33,6 +33,7 @@ export const Route = createFileRoute("/app/")({
 });
 
 function DashboardPage() {
+  const chartGradientId = useId();
   const storeId = useSelection((s) => s.storeId);
   const sellerId = useSelection((s) => s.sellerId);
   const setSellerId = useSelection((s) => s.setSellerId);
@@ -165,6 +166,12 @@ function DashboardPage() {
                 tem pelo menos 1 entrada, nunca mais fica vazio. */}
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chart}>
+                <defs>
+                  <linearGradient id={chartGradientId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--color-chart-1)" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="var(--color-chart-1)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
                 <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="var(--color-muted-foreground)" />
                 <YAxis
@@ -177,8 +184,7 @@ function DashboardPage() {
                   type="monotone"
                   dataKey="total"
                   stroke="var(--color-chart-1)"
-                  fill="var(--color-chart-1)"
-                  fillOpacity={0.15}
+                  fill={`url(#${chartGradientId})`}
                   dot={{ r: 3, strokeWidth: 0, fill: "var(--color-chart-1)" }}
                 />
               </AreaChart>

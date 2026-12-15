@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { FileSpreadsheet, Printer } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -449,6 +449,7 @@ function ReportChartView({
 }: {
   chart: { kind: "bar" | "line" | "area"; data: { name: string; value: number }[] };
 }) {
+  const gradientId = useId();
   const axis = (
     <>
       <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
@@ -487,13 +488,18 @@ function ReportChartView({
         </LineChart>
       ) : (
         <AreaChart data={chart.data}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="var(--color-chart-1)" stopOpacity={0.35} />
+              <stop offset="95%" stopColor="var(--color-chart-1)" stopOpacity={0} />
+            </linearGradient>
+          </defs>
           {axis}
           <Area
             type="monotone"
             dataKey="value"
             stroke="var(--color-chart-1)"
-            fill="var(--color-chart-1)"
-            fillOpacity={0.15}
+            fill={`url(#${gradientId})`}
           />
         </AreaChart>
       )}

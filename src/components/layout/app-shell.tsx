@@ -89,7 +89,10 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
   return (
     <TooltipProvider delayDuration={200}>
       <div
-        className={cn("min-h-screen bg-background", isPdvTablet && "h-dvh min-h-0 overflow-hidden")}
+        className={cn(
+          "app-canvas min-h-screen bg-background",
+          isPdvTablet && "h-dvh min-h-0 overflow-hidden",
+        )}
       >
         <aside
           className={cn(
@@ -372,7 +375,9 @@ function NotifBell() {
         <Button variant="ghost" size="icon" aria-label="Notificações" className="relative">
           <Bell className="size-4" />
           {items.length ? (
-            <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
+            <span className="absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary px-0.5 text-[0.625rem] leading-none font-semibold text-primary-foreground tabular">
+              {items.length > 9 ? "9+" : items.length}
+            </span>
           ) : null}
         </Button>
       </DropdownMenuTrigger>

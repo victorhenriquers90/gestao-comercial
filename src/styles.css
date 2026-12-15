@@ -814,6 +814,23 @@
     grid-template-areas: "header" "main";
   }
 
+  /*
+    Brilho ambiente bem discreto atras do cabecalho -- o fundo chapado em
+    toda tela do sistema logado era o ultimo ponto "cru" apontado numa
+    revisao de design (2026-12-15), depois que KpiCard/skeleton ja tinham
+    sido corrigidos. So um radial-gradient com a cor da marca bem diluida,
+    parado (nao acompanha scroll nem teclado), fixo no topo -- nao e um
+    elemento novo pra notar, e textura de fundo.
+  */
+  .app-canvas {
+    background-image: radial-gradient(
+      ellipse 1100px 420px at 50% 0%,
+      color-mix(in oklab, var(--color-primary) 18%, transparent),
+      transparent 70%
+    );
+    background-repeat: no-repeat;
+  }
+
   /* PDV tablet: sem `<header>` nenhum (app-shell.tsx, isPdvTablet) -- sem
      isto a linha de 4rem continuava reservada no grid mesmo vazia, e
      `.app-main` (sizado pro resto, 1fr) sobrava 4rem curto da tela real,
