@@ -94,13 +94,27 @@ export async function acceptInvite(sql: Sql, userId: string, token: unknown): Pr
     // Uma conta, uma empresa: o sistema abre sempre a mesma empresa por
     // usuario, entao aceitar um segundo convite deixaria o acesso novo
     // invisivel -- melhor dizer agora.
-    const [outra] = await tx<{ id: number }>`
-      select id from memberships
-       where user_id = ${userId} and company_id <> ${inv.company_id} and is_active = true
+    const [existente] = await tx<{ id: number; company_id: number }>`
+      select id, company_id from memberships
+       where user_id = ${userId} and is_active = true
        limit 1
     `;
-    if (outra) {
+    if (existente && existente.company_id !== inv.company_id) {
       throw new Error("Esta conta já pertence a outra empresa. Crie outra conta para aceitar o convite.");
+    }
+    // Quem JA e membro ativo DESTA empresa (ex.: o admin que gerou o link e
+    // abriu ele mesmo pra conferir, ainda logado) nao pode "aceitar" o
+    // proprio convite -- o `on conflict` abaixo sobrescreveria o papel atual
+    // pelo papel convidado sem aviso nenhum, sem a trava de "nao pode ficar
+    // sem admin" que `updateMemberFn` (o caminho certo pra trocar papel de
+    // quem ja esta dentro) tem. Achado ao vivo: abrir o proprio link de
+    // convite de "Operador de PDV" estando logado como admin rebaixou a
+    // propria conta, sem confirmacao, sem log visivel, e sem como reverter
+    // de dentro do app (perde settings.write/users.write no mesmo instante).
+    if (existente && existente.company_id === inv.company_id) {
+      throw new Error(
+        "Você já faz parte desta empresa. Peça para um administrador trocar seu papel em Configurações › Usuários.",
+      );
     }
     await tx`
       insert into memberships (company_id, user_id, role, store_id)
