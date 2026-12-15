@@ -154,66 +154,57 @@ export const dashboardFn = createServerFn({ method: "POST" })
       const payParams: unknown[] = [tenant.companyId];
       const payScope = andEq(payParams, "store_id", storeId);
 
-      const [
-        [cur],
-        [prev],
-        [todayK],
-        [monthK],
-        [rec],
-        [pay],
-        series,
-        monthly,
-        topProducts,
-        topSellers,
-        lowStock,
-        targets,
-        [pending],
-        [paidMonth],
-      ] = await Promise.all([
-        sql.query<{
-          revenue: string | number;
-          sales: number;
-          ticket: string | number;
-          profit: string | number;
-        }>(kpiSql, kpiParams),
-        sql.query<{
-          revenue: string | number;
-          sales: number;
-          ticket: string | number;
-          profit: string | number;
-        }>(kpiSql, [tenant.companyId, range.prevFrom, range.prevTo, ...kpiParams.slice(3)]),
-        sql.query<{ revenue: string | number; sales: number }>(
-          `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue, count(*)::int as sales
+      // Sequencial, nao Promise.all: as 14 queries rodam na MESMA conexao
+      // (ja dentro da transacao de cima) -- node-postgres so suporta uma
+      // query em voo por vez por `Client`, despachar varias concorrentes
+      // nele dispara "Calling client.query() when the client is already
+      // executing a query" (deprecated, sera erro no pg v9). Perde paralelismo
+      // entre as 14, mas ainda fica bem abaixo do custo de 14 transacoes
+      // soltas (o problema original que motivou embrulhar isto numa so).
+      const [cur] = await sql.query<{
+        revenue: string | number;
+        sales: number;
+        ticket: string | number;
+        profit: string | number;
+      }>(kpiSql, kpiParams);
+      const [prev] = await sql.query<{
+        revenue: string | number;
+        sales: number;
+        ticket: string | number;
+        profit: string | number;
+      }>(kpiSql, [tenant.companyId, range.prevFrom, range.prevTo, ...kpiParams.slice(3)]);
+      const [todayK] = await sql.query<{ revenue: string | number; sales: number }>(
+        `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue, count(*)::int as sales
            from sales s
            ${RETURN_BY_SALE}
           where s.company_id = $1 and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
             and s.sold_at >= current_date and s.sold_at < current_date + interval '1 day'
             ${todayScope}`,
-          todayParams,
-        ),
-        sql.query<{ revenue: string | number }>(
-          `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue
+        todayParams,
+      );
+      const [monthK] = await sql.query<{ revenue: string | number }>(
+        `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue
            from sales s
            ${RETURN_BY_SALE}
           where s.company_id = $1 and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
             and s.sold_at >= $2::date
             ${monthScope}`,
-          monthParams,
-        ),
-        sql.query<{ v: string | number }>(
-          `select coalesce(sum(amount - received_amount),0) as v from accounts_receivable
+        monthParams,
+      );
+      const [rec] = await sql.query<{ v: string | number }>(
+        `select coalesce(sum(amount - received_amount),0) as v from accounts_receivable
           where company_id = $1 and deleted_at is null and status in ('pendente','parcial')
             ${recScope}`,
-          recParams,
-        ),
-        sql.query<{ v: string | number }>(
-          `select coalesce(sum(amount - paid_amount),0) as v from accounts_payable
+        recParams,
+      );
+      const [pay] = await sql.query<{ v: string | number }>(
+        `select coalesce(sum(amount - paid_amount),0) as v from accounts_payable
           where company_id = $1 and deleted_at is null and status in ('pendente','parcial')
             ${payScope}`,
-          payParams,
-        ),
-        sql.query<{ d: string; total: string | number; n: number }>(
-          `select to_char(s.sold_at::date, 'YYYY-MM-DD') as d,
+        payParams,
+      );
+      const series = await sql.query<{ d: string; total: string | number; n: number }>(
+        `select to_char(s.sold_at::date, 'YYYY-MM-DD') as d,
                 coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as total, count(*)::int as n
            from sales s
            ${RETURN_BY_SALE}
@@ -221,10 +212,10 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and s.sold_at >= $2::date and s.sold_at < ($3::date + interval '1 day')
             ${seriesScope}
           group by 1 order by 1`,
-          seriesParams,
-        ),
-        sql.query<{ m: string; total: string | number }>(
-          `select to_char(date_trunc('month', s.sold_at), 'YYYY-MM') as m,
+        seriesParams,
+      );
+      const monthly = await sql.query<{ m: string; total: string | number }>(
+        `select to_char(date_trunc('month', s.sold_at), 'YYYY-MM') as m,
                 coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as total
            from sales s
            ${RETURN_BY_SALE}
@@ -232,13 +223,13 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and s.sold_at >= (current_date - interval '11 months')
             ${monthlyScope}
           group by 1 order by 1`,
-          monthlyParams,
-        ),
-        sql.query<{ name: string; qty: string | number; total: string | number }>(
-          // Liquido por LINHA (nao por venda): o return_items de uma devolucao
-          // aponta pro sale_item exato, entao da pra descontar so a peca
-          // devolvida do produto certo, mais preciso que ratear por venda.
-          `select si.description as name,
+        monthlyParams,
+      );
+      const topProducts = await sql.query<{ name: string; qty: string | number; total: string | number }>(
+        // Liquido por LINHA (nao por venda): o return_items de uma devolucao
+        // aponta pro sale_item exato, entao da pra descontar so a peca
+        // devolvida do produto certo, mais preciso que ratear por venda.
+        `select si.description as name,
                 sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
                 sum(si.total - coalesce(ret.returned_amount,0)) as total
            from sale_items si
@@ -253,10 +244,10 @@ export const dashboardFn = createServerFn({ method: "POST" })
             ${mixScope}
           group by si.description
           order by total desc limit 6`,
-          mixParams,
-        ),
-        sql.query<{ name: string; total: string | number; n: number }>(
-          `select coalesce(sl.name, 'Sem vendedor') as name,
+        mixParams,
+      );
+      const topSellers = await sql.query<{ name: string; total: string | number; n: number }>(
+        `select coalesce(sl.name, 'Sem vendedor') as name,
                 sum(s.total - coalesce(ret.returned_revenue,0)) as total, count(*)::int as n
            from sales s
            left join sellers sl on sl.id = s.seller_id
@@ -266,23 +257,23 @@ export const dashboardFn = createServerFn({ method: "POST" })
             ${sellerScope}
           group by 1
           order by total desc limit 6`,
-          sellerParams,
-        ),
-        // LEFT JOIN a partir de product_variants, não `from inventories` com
-        // INNER JOIN: a mesma classe de bug que listStockFn (catalog.ts) já
-        // tinha corrigido, achada de novo aqui conferindo se os indicadores
-        // batiam entre as telas. Uma variante que nunca teve nenhum
-        // movimento de estoque (produto novo sem compra recebida) não tem
-        // linha em `inventories` -- `from inventories` descartava essa
-        // variante de QUALQUER alerta, inclusive "abaixo do mínimo" e
-        // "zerado", que são exatamente os casos que deveriam pegar isso.
-        sql.query<{
-          name: string;
-          quantity: string | number;
-          min_stock: string | number;
-          store: string | null;
-        }>(
-          `select p.name || coalesce(' · ' || v.color, '') || coalesce(' ' || v.size, '') as name,
+        sellerParams,
+      );
+      // LEFT JOIN a partir de product_variants, não `from inventories` com
+      // INNER JOIN: a mesma classe de bug que listStockFn (catalog.ts) já
+      // tinha corrigido, achada de novo aqui conferindo se os indicadores
+      // batiam entre as telas. Uma variante que nunca teve nenhum
+      // movimento de estoque (produto novo sem compra recebida) não tem
+      // linha em `inventories` -- `from inventories` descartava essa
+      // variante de QUALQUER alerta, inclusive "abaixo do mínimo" e
+      // "zerado", que são exatamente os casos que deveriam pegar isso.
+      const lowStock = await sql.query<{
+        name: string;
+        quantity: string | number;
+        min_stock: string | number;
+        store: string | null;
+      }>(
+        `select p.name || coalesce(' · ' || v.color, '') || coalesce(' ' || v.size, '') as name,
                 coalesce(i.quantity, 0) as quantity,
                 greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0)) as min_stock,
                 st.name as store
@@ -295,20 +286,20 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0)) > 0
           order by coalesce(i.quantity, 0) asc
           limit 8`,
-          lowParams,
-        ),
-        sql.query<{
-          id: number;
-          name: string;
-          amount: string | number;
-          period_start: string;
-          period_end: string;
-          store_id: number | null;
-          seller_id: number | null;
-          bonus_kind: string | null;
-          bonus_value: string | number | null;
-        }>(
-          /*
+        lowParams,
+      );
+      const targets = await sql.query<{
+        id: number;
+        name: string;
+        amount: string | number;
+        period_start: string;
+        period_end: string;
+        store_id: number | null;
+        seller_id: number | null;
+        bonus_kind: string | null;
+        bonus_value: string | number | null;
+      }>(
+        /*
           Mesmo filtro "nulo = vale pra qualquer um" que o calculo de
           realizado logo abaixo ja usa, so que aqui filtrando QUAIS metas
           aparecem, nao o valor de cada uma. Sem isto o card de Metas era o
@@ -317,7 +308,7 @@ export const dashboardFn = createServerFn({ method: "POST" })
           meta de "Loja Centro" lado a lado com KPIs ja filtrados pra
           Shopping, sem nada indicando que eram escopos diferentes.
         */
-          `select id, name, amount, period_start, period_end, store_id, seller_id, bonus_kind, bonus_value
+        `select id, name, amount, period_start, period_end, store_id, seller_id, bonus_kind, bonus_value
            from targets
           where company_id = $1
             and deleted_at is null
@@ -326,23 +317,23 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and ($3::int is null or seller_id is null or seller_id = $3)
           order by case when bonus_kind <> 'none' then 0 else 1 end, amount desc
           limit 6`,
-          [tenant.companyId, storeId, sellerId],
-        ),
-        sql.query<{ net: string | number; gross: string | number }>(
-          `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
+        [tenant.companyId, storeId, sellerId],
+      );
+      const [pending] = await sql.query<{ net: string | number; gross: string | number }>(
+        `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
                 coalesce(sum(c.amount),0) as gross
            from commissions c
            left join sales cs on cs.id = c.sale_id
           where c.company_id = $1 and c.status = 'pendente'
             ${commScope}`,
-          commParams,
-        ),
-        sql.query<{
-          net: string | number;
-          withheld: string | number;
-          employer: string | number;
-        }>(
-          `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
+        commParams,
+      );
+      const [paidMonth] = await sql.query<{
+        net: string | number;
+        withheld: string | number;
+        employer: string | number;
+      }>(
+        `select coalesce(sum(coalesce(c.net_amount, c.amount)),0) as net,
                 coalesce(sum(coalesce(c.tax_inss,0)+coalesce(c.tax_irrf,0)+coalesce(c.tax_iss,0)+coalesce(c.tax_other,0)),0) as withheld,
                 coalesce(sum(
                   coalesce((c.tax_breakdown->>'employerInss')::numeric, 0)
@@ -356,9 +347,8 @@ export const dashboardFn = createServerFn({ method: "POST" })
               or (c.paid_at is null and c.created_at >= date_trunc('month', now()))
             )
             ${commScope}`,
-          commParams,
-        ),
-      ]);
+        commParams,
+      );
 
       const targetIds = targets.map((t) => num(t.id));
       const realized =
