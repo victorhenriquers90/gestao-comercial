@@ -13,7 +13,9 @@ import { useSearchId } from "@/hooks/use-search-id";
 import { pageTitle } from "@/lib/constants";
 import { formatBRL, formatDoc } from "@/lib/format";
 import { parseCnpj, maskCnpj } from "@/lib/document";
+import { can } from "@/lib/permissions";
 import { listSuppliersFn, saveSupplierFn } from "@/lib/server/party";
+import { getTenantFn } from "@/lib/server/session";
 
 export const Route = createFileRoute("/app/fornecedores")({
   head: () => ({ meta: [{ title: pageTitle("Fornecedores") }] }),
@@ -72,6 +74,10 @@ function FornecedoresPage() {
   const total = list.data?.total ?? 0;
   const kpis = list.data?.kpis;
   const paginaVazia = !list.isPlaceholderData && list.data != null && items.length === 0 && page > 0;
+  const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Novo fornecedor" grava via saveSupplierFn, que exige suppliers.write --
+  // financeiro tem so suppliers.read.
+  const podeGerenciarFornecedores = tenant.data ? can(tenant.data.role, "suppliers.write") : false;
 
   useEffect(() => {
     if (searchId) setDetailId(searchId);
@@ -90,7 +96,9 @@ function FornecedoresPage() {
       <PageHeader
         title="Fornecedores"
         description="Ficha 360, pedidos e contas a pagar vinculadas."
-        actions={<Button onClick={() => setOpen(true)}>Novo fornecedor</Button>}
+        actions={
+          podeGerenciarFornecedores ? <Button onClick={() => setOpen(true)}>Novo fornecedor</Button> : undefined
+        }
       />
       {kpis ? (
         <div className="mb-5 kpi-grid">
@@ -133,7 +141,11 @@ function FornecedoresPage() {
             icon={Factory}
             title="Você ainda não possui fornecedores cadastrados."
             description="Cadastre o primeiro fornecedor para emitir pedidos de compra."
-            action={<Button onClick={() => setOpen(true)}>Cadastrar primeiro fornecedor</Button>}
+            action={
+              podeGerenciarFornecedores ? (
+                <Button onClick={() => setOpen(true)}>Cadastrar primeiro fornecedor</Button>
+              ) : undefined
+            }
           />
         )
       ) : (

@@ -16,9 +16,10 @@ import { useSearchId } from "@/hooks/use-search-id";
 import { useSelection } from "@/hooks/use-selection";
 import { SALE_STATUS_LABELS, ACCOUNT_STATUS_LABELS, NFCE_STATUS_LABELS, pageTitle } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatDoc, formatPct } from "@/lib/format";
+import { can } from "@/lib/permissions";
 import { parseTaxBreakdown } from "@/lib/tax";
 import { cancelSaleFn, getSaleFn, listSalesFn } from "@/lib/server/commerce";
-import { getSettingsFn } from "@/lib/server/session";
+import { getSettingsFn, getTenantFn } from "@/lib/server/session";
 import { cancelNfceFn, emitNfceFn, nfceStatusFn, refreshNfceStatusFn } from "@/lib/server/nfce";
 import {
   CANCEL_REASON_MIN,
@@ -107,6 +108,13 @@ function VendasPage() {
   });
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => getSettingsFn() });
   const nfceStatus = useQuery({ queryKey: ["nfce-status"], queryFn: () => nfceStatusFn() });
+  const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Emitir NFC-e" exige sales.write; "Cancelar venda"/"Cancelar nota
+  // fiscal" exigem pdv.cancel -- vendedor/caixa/financeiro tem sales.read
+  // (chegam no detalhe da venda) mas nenhum dos tres tem sales.write nem
+  // pdv.cancel. So admin/gerente tem as duas.
+  const podeEmitirNota = tenant.data ? can(tenant.data.role, "sales.write") : false;
+  const podeCancelar = tenant.data ? can(tenant.data.role, "pdv.cancel") : false;
   const [nfceBusy, setNfceBusy] = useState(false);
   const [justificativa, setJustificativa] = useState("");
   async function cancelarNota() {
@@ -333,7 +341,7 @@ function VendasPage() {
                     <p className="mt-1 text-xs text-destructive">{String(detail.data.sale.nfce_error)}</p>
                   ) : null}
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {podeEmitir ? (
+                    {podeEmitir && podeEmitirNota ? (
                       <Button size="sm" disabled={nfceBusy || !nfceStatus.data?.available} onClick={() => void emitNfce()}>
                         {nfceBusy
                           ? "Emitindo…"
@@ -365,7 +373,7 @@ function VendasPage() {
                     </Panel>
                   ) : null}
 
-                  {autorizada ? (
+                  {autorizada && podeCancelar ? (
                     <div className="mt-2 rounded-lg border border-border p-3">
                       <p className="text-sm font-medium">Cancelar a nota no SEFAZ</p>
                       <p className="mt-1 text-xs text-muted-foreground">
@@ -461,7 +469,7 @@ function VendasPage() {
               ) : String(detail.data.sale.seller_name ?? "") ? (
                 <p className="text-xs text-muted-foreground">Esta venda não gerou comissão.</p>
               ) : null}
-              {String(detail.data.sale.status) === "finalizada" ? (
+              {String(detail.data.sale.status) === "finalizada" && podeCancelar ? (
                 <div className="no-print flex items-end gap-2">
                   <Field label="Motivo do cancelamento" className="flex-1" error={reasonError ?? undefined}>
                     <Input

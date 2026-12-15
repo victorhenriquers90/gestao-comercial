@@ -72,6 +72,9 @@ export function CustomerPanel({
   const podeVerVendas = role ? can(role, "sales.read") : false;
   const podeVerFinanceiro = role ? can(role, "finance.read") : false;
   const podeVerCrm = role ? can(role, "crm.write") : false;
+  // "Salvar dados" grava via saveCustomerFn, que exige customers.write --
+  // caixa/financeiro (que chegam aqui com customers.read) nao tem.
+  const podeEditarCliente = role ? can(role, "customers.write") : false;
 
   const c = detail.data?.customer;
   useEffect(() => {
@@ -153,6 +156,10 @@ export function CustomerPanel({
             <Field label="Estágio no funil">
               <Select
                 value={c.crmStage}
+                // moveCrmFn exige crm.write -- mesmo gate da aba CRM
+                // (podeVerCrm), so que este select fica FORA da aba,
+                // visivel pra quem so tem customers.read (caixa/financeiro).
+                disabled={!podeVerCrm}
                 onChange={async (e) => {
                   try {
                     await moveCrmFn({ data: { customerId: c.id, stage: e.target.value } });
@@ -244,6 +251,7 @@ export function CustomerPanel({
                   value={edit.notes}
                   onChange={(e) => setEdit({ ...edit, notes: e.target.value })}
                 />
+                {podeEditarCliente ? (
                 <Button
                   size="sm"
                   onClick={async () => {
@@ -281,6 +289,7 @@ export function CustomerPanel({
                 >
                   Salvar dados
                 </Button>
+                ) : null}
               </TabsContent>
               {podeVerCrm ? (
                 <TabsContent value="crm" className="space-y-4">

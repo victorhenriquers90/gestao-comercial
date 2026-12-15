@@ -10,7 +10,9 @@ import { KpiCard } from "@/components/shared";
 import { ACCOUNT_STATUS_LABELS, PURCHASE_STATUS_LABELS } from "@/lib/constants";
 import { maskCnpj } from "@/lib/document";
 import { formatBRL, formatDate, formatDateTime, formatDoc } from "@/lib/format";
+import { can } from "@/lib/permissions";
 import { getSupplierFn, saveSupplierFn } from "@/lib/server/party";
+import { getTenantFn } from "@/lib/server/session";
 
 export function SupplierPanel({
   supplierId,
@@ -39,6 +41,10 @@ export function SupplierPanel({
     queryFn: () => getSupplierFn({ data: { id: supplierId! } }),
     enabled: open && supplierId != null,
   });
+  const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Salvar dados" grava via saveSupplierFn, que exige suppliers.write --
+  // financeiro (que chega aqui com suppliers.read) nao tem.
+  const podeEditarFornecedor = tenant.data ? can(tenant.data.role, "suppliers.write") : false;
 
   const s = detail.data?.supplier;
   useEffect(() => {
@@ -180,6 +186,7 @@ export function SupplierPanel({
                   value={edit.notes}
                   onChange={(e) => setEdit({ ...edit, notes: e.target.value })}
                 />
+                {podeEditarFornecedor ? (
                 <Button
                   size="sm"
                   onClick={async () => {
@@ -216,6 +223,7 @@ export function SupplierPanel({
                 >
                   Salvar dados
                 </Button>
+                ) : null}
               </TabsContent>
               <TabsContent value="compras">
                 {detail.data.purchases.length === 0 ? (

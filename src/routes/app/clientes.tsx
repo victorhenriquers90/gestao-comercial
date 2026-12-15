@@ -15,7 +15,9 @@ import { useSearchId, useSearchParam } from "@/hooks/use-search-id";
 import { CRM_STAGE_LABELS, CRM_STAGES, isCrmStage, pageTitle, type CrmStage } from "@/lib/constants";
 import { formatBRL, formatDoc } from "@/lib/format";
 import { parseBrDocument, maskCnpj, maskCpf } from "@/lib/document";
+import { can } from "@/lib/permissions";
 import { listCustomersFn, saveCustomerFn } from "@/lib/server/party";
+import { getTenantFn } from "@/lib/server/session";
 
 export const Route = createFileRoute("/app/clientes")({
   head: () => ({ meta: [{ title: pageTitle("Clientes") }] }),
@@ -80,6 +82,10 @@ function ClientesPage() {
   const total = list.data?.total ?? 0;
   const kpis = list.data?.kpis;
   const paginaVazia = !list.isPlaceholderData && list.data != null && items.length === 0 && page > 0;
+  const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Novo cliente" grava via saveCustomerFn, que exige customers.write --
+  // caixa/financeiro tem so customers.read.
+  const podeGerenciarClientes = tenant.data ? can(tenant.data.role, "customers.write") : false;
 
   useEffect(() => {
     if (searchId) setDetailId(searchId);
@@ -105,7 +111,7 @@ function ClientesPage() {
       <PageHeader
         title="Clientes"
         description="Pessoa física, jurídica e histórico comercial."
-        actions={<Button onClick={() => setOpen(true)}>Novo cliente</Button>}
+        actions={podeGerenciarClientes ? <Button onClick={() => setOpen(true)}>Novo cliente</Button> : undefined}
       />
       {kpis ? (
         <div className="mb-5 kpi-grid">
@@ -171,7 +177,16 @@ function ClientesPage() {
             }
           />
         ) : (
-          <EmptyState icon={Users} title="Você ainda não possui clientes cadastrados." description="Cadastre o primeiro cliente para vender a prazo e usar o CRM." action={<Button onClick={() => setOpen(true)}>Cadastrar primeiro cliente</Button>} />
+          <EmptyState
+            icon={Users}
+            title="Você ainda não possui clientes cadastrados."
+            description="Cadastre o primeiro cliente para vender a prazo e usar o CRM."
+            action={
+              podeGerenciarClientes ? (
+                <Button onClick={() => setOpen(true)}>Cadastrar primeiro cliente</Button>
+              ) : undefined
+            }
+          />
         )
       ) : (
         <div className={list.isPlaceholderData ? "opacity-60 transition-opacity" : undefined} aria-busy={list.isPlaceholderData}>
