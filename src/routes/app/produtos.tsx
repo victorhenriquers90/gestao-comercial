@@ -19,6 +19,7 @@ import { useSelection } from "@/hooks/use-selection";
 import { labelColor, labelTileStyle } from "@/lib/chart";
 import { UNITS, pageTitle } from "@/lib/constants";
 import { formatBRL, formatPct, formatQty, marginPct } from "@/lib/format";
+import { can } from "@/lib/permissions";
 import {
   getProductFn,
   listCategoriesFn,
@@ -100,6 +101,10 @@ function ProdutosPage() {
   const [criandoCategoria, setCriandoCategoria] = useState(false);
 
   const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Novo produto" grava via saveProductFn, que exige products.write --
+  // vendedor (e qualquer papel so-leitura) via "Sem permissao para esta
+  // acao." depois de preencher o formulario inteiro sem este gate.
+  const podeGerenciarProdutos = tenant.data ? can(tenant.data.role, "products.write") : false;
   const cats = useQuery({ queryKey: ["categories"], queryFn: () => listCategoriesFn() });
   const ncmPend = useQuery({
     queryKey: ["ncm-pending"],
@@ -311,16 +316,18 @@ function ProdutosPage() {
               NCM fiscal
               {ncmPend.data?.pendentes ? ` · ${ncmPend.data.pendentes} pendente(s)` : ""}
             </Button>
-            <Button
-              onClick={() => {
-                setEditId(undefined);
-                setForm(empty);
-                setNameError(null);
-                setOpen(true);
-              }}
-            >
-              Novo produto
-            </Button>
+            {podeGerenciarProdutos ? (
+              <Button
+                onClick={() => {
+                  setEditId(undefined);
+                  setForm(empty);
+                  setNameError(null);
+                  setOpen(true);
+                }}
+              >
+                Novo produto
+              </Button>
+            ) : null}
           </div>
         }
       />
@@ -361,7 +368,16 @@ function ProdutosPage() {
             }
           />
         ) : (
-          <EmptyState icon={Package} title="Você ainda não possui produtos cadastrados." description="Cadastre o primeiro item para vender no PDV." action={<Button onClick={() => setOpen(true)}>Cadastrar primeiro produto</Button>} />
+          <EmptyState
+            icon={Package}
+            title="Você ainda não possui produtos cadastrados."
+            description="Cadastre o primeiro item para vender no PDV."
+            action={
+              podeGerenciarProdutos ? (
+                <Button onClick={() => setOpen(true)}>Cadastrar primeiro produto</Button>
+              ) : undefined
+            }
+          />
         )
       ) : (
         <div className={list.isPlaceholderData ? "opacity-60 transition-opacity" : undefined} aria-busy={list.isPlaceholderData}>

@@ -12,6 +12,7 @@ import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { pageTitle, TARGET_BONUS_KINDS, TARGET_BONUS_LABELS, type TargetBonusKind } from "@/lib/constants";
 import { formatBRL, formatPct } from "@/lib/format";
+import { can } from "@/lib/permissions";
 import { deleteTargetFn, listTargetsFn, saveTargetFn } from "@/lib/server/finance";
 import { listSellersFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
@@ -61,6 +62,10 @@ function MetasPage() {
   const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
   const list = useQuery({ queryKey: ["targets"], queryFn: () => listTargetsFn() });
   const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Nova meta"/editar/excluir gravam via saveTargetFn/deleteTargetFn, que
+  // exigem targets.write -- vendedor (e qualquer papel so-leitura) so tem
+  // targets.read e via "Sem permissao para esta acao." sem este gate.
+  const podeGerenciarMetas = tenant.data ? can(tenant.data.role, "targets.write") : false;
   const sellers = useQuery({ queryKey: ["sellers"], queryFn: () => listSellersFn() });
   if (list.isPending) return <PageSkeleton />;
   if (list.error) return <QueryError error={list.error} fallback="Erro ao carregar metas." />;
@@ -146,14 +151,14 @@ function MetasPage() {
       <PageHeader
         title="Metas"
         subtitle="Acompanhe o progresso e ligue um bônus de comissão quando o vendedor bater a meta."
-        actions={<Button onClick={startCreate}>Nova meta</Button>}
+        actions={podeGerenciarMetas ? <Button onClick={startCreate}>Nova meta</Button> : undefined}
       />
       {rows.length === 0 ? (
         <EmptyState
           icon={Target}
           title="Nenhuma meta neste período"
           description="Crie uma meta de loja para acompanhar o faturamento, ou uma meta de vendedor com bônus de comissão."
-          action={<Button onClick={startCreate}>Nova meta</Button>}
+          action={podeGerenciarMetas ? <Button onClick={startCreate}>Nova meta</Button> : undefined}
         />
       ) : (
         <div className="grid gap-block md:grid-cols-2">
@@ -177,17 +182,21 @@ function MetasPage() {
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="tabular text-sm">{formatPct(t.progress)}</span>
-                    <Button size="icon-sm" variant="ghost" onClick={() => startEdit(t)} aria-label="Editar meta">
-                      <Pencil className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => setExcluindo(t)}
-                      aria-label="Excluir meta"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
+                    {podeGerenciarMetas ? (
+                      <>
+                        <Button size="icon-sm" variant="ghost" onClick={() => startEdit(t)} aria-label="Editar meta">
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          onClick={() => setExcluindo(t)}
+                          aria-label="Excluir meta"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </>
+                    ) : null}
                   </div>
                 </div>
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">

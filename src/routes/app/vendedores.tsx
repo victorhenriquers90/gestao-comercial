@@ -20,11 +20,12 @@ import { useSelection } from "@/hooks/use-selection";
 import { ACCOUNT_STATUS_LABELS, pageTitle } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatDoc } from "@/lib/format";
 import { parseBrDocument, sellerDocKind, maskCnpj } from "@/lib/document";
+import { can } from "@/lib/permissions";
 import { parseTaxBreakdown, TAX_REGIME_LABELS, TAX_REGIMES, clampIss, ISS_DEFAULT, issSellerHint, MEI_ISS_NOTE, type TaxRegime } from "@/lib/tax";
 import { listCommissionsFn, payCommissionFn, payPendingCommissionsFn } from "@/lib/server/finance";
 import { listSellersFn, saveSellerFn } from "@/lib/server/party";
 import { retentionGuideFn } from "@/lib/server/retention";
-import { getSettingsFn } from "@/lib/server/session";
+import { getSettingsFn, getTenantFn } from "@/lib/server/session";
 import { resolvePeriod } from "@/lib/period";
 
 export const Route = createFileRoute("/app/vendedores")({
@@ -79,6 +80,15 @@ function VendedoresPage() {
   }
   const list = useQuery({ queryKey: ["sellers"], queryFn: () => listSellersFn() });
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => getSettingsFn() });
+  const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Novo vendedor" grava via saveSellerFn, que exige sellers.write --
+  // vendedor/caixa/pdv/estoque/financeiro so tem sellers.read (ou nem isso).
+  // Mostrar o botao pra quem nao pode salvar so ensina "Sem permissao para
+  // esta acao." depois de preencher o formulario inteiro.
+  const podeGerenciarVendedores = tenant.data ? can(tenant.data.role, "sellers.write") : false;
+  // "Pagar" grava via payCommissionFn/payPendingCommissionsFn, que exigem
+  // finance.write -- vendedor/caixa/pdv/estoque nao tem nem finance.read.
+  const podePagarComissao = tenant.data ? can(tenant.data.role, "finance.write") : false;
   const [commissionsPage, setCommissionsPage] = useState(0);
   const COMMISSIONS_PAGE_SIZE = 100;
   const [commissionSort, setCommissionSort] = useState<SortState<"seller" | "sale" | "amount" | "net" | "date">>({
@@ -276,7 +286,9 @@ function VendedoresPage() {
       <PageHeader
         title="Vendedores e comissões"
         description="Regras, simulador e o líquido depois de INSS, IRRF e ISS."
-        actions={<Button onClick={() => startSeller()}>Novo vendedor</Button>}
+        actions={
+          podeGerenciarVendedores ? <Button onClick={() => startSeller()}>Novo vendedor</Button> : undefined
+        }
       />
       <Tabs defaultValue="liquido">
         <TabsList className="flex-wrap">
@@ -335,7 +347,11 @@ function VendedoresPage() {
               description={
                 equipeTermo ? undefined : "Cadastre o primeiro vendedor para simular comissão, receber e pagar."
               }
-              action={equipeTermo ? undefined : <Button onClick={() => startSeller()}>Novo vendedor</Button>}
+              action={
+                equipeTermo || !podeGerenciarVendedores ? undefined : (
+                  <Button onClick={() => startSeller()}>Novo vendedor</Button>
+                )
+              }
             />
           ) : (
           <DataTable
@@ -378,14 +394,16 @@ function VendedoresPage() {
                 <Td className="tabular col-num">{formatBRL(s.pending_net ?? s.pending_commission)}</Td>
                 <Td>
                   <div className="flex flex-wrap justify-end gap-1">
-                    {s.pending_commission > 0.009 ? (
+                    {s.pending_commission > 0.009 && podePagarComissao ? (
                       <Button size="sm" onClick={() => setPayConfirm({ kind: "all", sellerId: s.id })}>
                         Pagar
                       </Button>
                     ) : null}
-                    <Button size="sm" variant="outline" onClick={() => startSeller(s)}>
-                      Editar
-                    </Button>
+                    {podeGerenciarVendedores ? (
+                      <Button size="sm" variant="outline" onClick={() => startSeller(s)}>
+                        Editar
+                      </Button>
+                    ) : null}
                   </div>
                 </Td>
               </tr>
@@ -416,7 +434,7 @@ function VendedoresPage() {
               <option value="pago">Pagas</option>
               <option value="cancelado">Canceladas</option>
             </Select>
-            {statusFilter === "pendente" || statusFilter === "" ? (
+            {(statusFilter === "pendente" || statusFilter === "") && podePagarComissao ? (
               <Button variant="outline" onClick={() => setPayConfirm({ kind: "all" })}>
                 Pagar pendentes
               </Button>
@@ -461,11 +479,11 @@ function VendedoresPage() {
                 </Td>
                 <Td>{formatDateTime(c.createdAt)}</Td>
                 <Td>
-                  {c.status === "pendente" ? (
+                  {c.status === "pendente" && podePagarComissao ? (
                     <Button size="sm" variant="outline" onClick={() => setPayConfirm({ kind: "one", id: c.id })}>
                       Pagar
                     </Button>
-                  ) : (
+                  ) : c.status === "pendente" ? null : (
                     <Button
                       size="sm"
                       variant="ghost"
