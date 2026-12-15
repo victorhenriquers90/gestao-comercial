@@ -401,8 +401,12 @@ function ProdutosPage() {
           {items.map((p) => (
             <tr
               key={p.id}
-              className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/50"
-              {...clickableRow(() => void openForEdit(p.id))}
+              className={
+                podeGerenciarProdutos
+                  ? "cursor-pointer border-b border-border last:border-0 hover:bg-muted/50"
+                  : "border-b border-border last:border-0"
+              }
+              {...(podeGerenciarProdutos ? clickableRow(() => void openForEdit(p.id)) : {})}
             >
               <Td>
                 <div className="flex items-center gap-3">

@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState, QueryError } from "@/components/shared";
 import { formatNcm } from "@/lib/ncm";
+import { can } from "@/lib/permissions";
 import { runAction } from "@/lib/run-action";
 import { applyNcmFn, listNcmPendingFn } from "@/lib/server/catalog";
+import { getTenantFn } from "@/lib/server/session";
 
 /**
  * NCM em lote, por categoria.
@@ -29,6 +31,12 @@ export function NcmBulkPanel() {
   const [ocupado, setOcupado] = useState<string | null>(null);
 
   const dados = useQuery({ queryKey: ["ncm-pending"], queryFn: () => listNcmPendingFn() });
+  const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
+  // "Aplicar" grava via applyNcmFn, que exige products.write -- ver o
+  // mesmo gate em produtos.tsx (podeGerenciarProdutos). Ver o resto do
+  // painel (quais produtos faltam NCM) continua liberado pra quem so tem
+  // products.read -- e informativo, nao grava nada.
+  const podeAplicarNcm = tenant.data ? can(tenant.data.role, "products.write") : false;
 
   if (dados.isPending) return <p className="text-sm text-muted-foreground">Carregando…</p>;
   /*
@@ -98,27 +106,29 @@ export function NcmBulkPanel() {
                   onChange={(e) => setNcmPorCat({ ...ncmPorCat, [chave]: e.target.value })}
                 />
               </label>
-              <Button
-                disabled={ocupado != null || !texto.trim() || selecionados.length === 0}
-                onClick={async () => {
-                  setOcupado(chave);
-                  const ok = await runAction(
-                    () =>
-                      applyNcmFn({
-                        data: { ncm: texto, productIds: selecionados.map((p) => p.id) },
-                      }),
-                    { sucesso: `NCM aplicado a ${selecionados.length} produto(s).` },
-                  );
-                  setOcupado(null);
-                  if (!ok) return;
-                  setNcmPorCat({ ...ncmPorCat, [chave]: "" });
-                  void qc.invalidateQueries({ queryKey: ["ncm-pending"] });
-                  void qc.invalidateQueries({ queryKey: ["products"] });
-                  void qc.invalidateQueries({ queryKey: ["nfce-readiness"] });
-                }}
-              >
-                {ocupado === chave ? "Aplicando…" : `Aplicar a ${selecionados.length} produto(s)`}
-              </Button>
+              {podeAplicarNcm ? (
+                <Button
+                  disabled={ocupado != null || !texto.trim() || selecionados.length === 0}
+                  onClick={async () => {
+                    setOcupado(chave);
+                    const ok = await runAction(
+                      () =>
+                        applyNcmFn({
+                          data: { ncm: texto, productIds: selecionados.map((p) => p.id) },
+                        }),
+                      { sucesso: `NCM aplicado a ${selecionados.length} produto(s).` },
+                    );
+                    setOcupado(null);
+                    if (!ok) return;
+                    setNcmPorCat({ ...ncmPorCat, [chave]: "" });
+                    void qc.invalidateQueries({ queryKey: ["ncm-pending"] });
+                    void qc.invalidateQueries({ queryKey: ["products"] });
+                    void qc.invalidateQueries({ queryKey: ["nfce-readiness"] });
+                  }}
+                >
+                  {ocupado === chave ? "Aplicando…" : `Aplicar a ${selecionados.length} produto(s)`}
+                </Button>
+              ) : null}
               <Button
                 variant="outline"
                 size="sm"
