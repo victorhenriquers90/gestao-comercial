@@ -560,11 +560,10 @@
     display: flex;
     min-width: 0;
     flex-direction: column;
-    box-shadow: none;
-    background: transparent;
-    border-radius: 0;
-    border: 0;
-    border-bottom: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+    position: relative;
+    overflow: hidden;
+    gap: var(--space-beat);
+    padding: 1.25rem;
     /* `.page-enter` (no `app-main`) só dispara na troca de rota, e os KPIs
        quase sempre terminam de carregar DEPOIS dela (esperam a query) --
        na prática o cartão aparecia sem nenhuma transição, de uma vez, no
@@ -575,6 +574,32 @@
        vez de piscar tudo de uma vez só; `prefers-reduced-motion` já zera a
        duração pela regra global no fim deste arquivo. */
     animation: page-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /*
+    Antes o KpiCard cancelava o Card inteiro (rounded-none/border-0/
+    bg-transparent/shadow-none), sobrando so uma linha embaixo -- lido pelo
+    usuario como "cru". Tirando a cancelacao (ver KpiCard em shared.tsx), o
+    Card de baixo ja da rounded-xl/border/bg-card/shadow-soft de volta; a
+    faixa de cor so marca os tons que ja existiam (success/warning/danger),
+    nao e um elemento novo por si.
+  */
+  .kpi-card-success::before,
+  .kpi-card-warning::before,
+  .kpi-card-danger::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+  }
+  .kpi-card-success::before {
+    background: color-mix(in oklab, var(--color-success) 70%, transparent);
+  }
+  .kpi-card-warning::before {
+    background: color-mix(in oklab, var(--color-warning) 70%, transparent);
+  }
+  .kpi-card-danger::before {
+    background: color-mix(in oklab, var(--color-destructive) 70%, transparent);
   }
 
   .kpi-card:nth-child(2) { animation-delay: 30ms; }

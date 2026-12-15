@@ -115,8 +115,16 @@ export function KpiCard({
           ? "text-destructive"
           : "text-foreground";
   const up = (trend?.value ?? 0) >= 0;
+  const toneCardClass =
+    tone === "success"
+      ? "kpi-card-success"
+      : tone === "warning"
+        ? "kpi-card-warning"
+        : tone === "danger"
+          ? "kpi-card-danger"
+          : "";
   return (
-    <Card className="kpi-card min-w-0 rounded-none border-0 border-b border-border bg-transparent px-1 py-4 shadow-none">
+    <Card className={cn("kpi-card min-w-0", toneCardClass)}>
       <p className="ed-label">{label}</p>
       <p className={cn("kpi-value font-display font-semibold tracking-tight tabular", toneClass)}>
         {value}
