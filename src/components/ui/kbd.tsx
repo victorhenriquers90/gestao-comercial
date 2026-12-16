@@ -21,7 +21,7 @@ export function Kbd({
         // Sem borda propria: com borda + fundo a tecla flutuava como adesivo
         // colado por cima do botao. Um chip chapado, tirado da propria cor do
         // texto, se le como parte da peca.
-        "pointer-events-none grid h-5 min-w-7 select-none place-items-center rounded px-1.5 font-sans text-[0.625rem] leading-none font-semibold tracking-wide tabular",
+        "pointer-events-none grid h-5 min-w-7 select-none place-items-center rounded px-1.5 font-sans text-[0.75rem] leading-none font-semibold tracking-wide tabular",
         tone === "on-primary" ? "bg-current/15 text-current" : "bg-foreground/8 text-muted-foreground",
         className,
       )}

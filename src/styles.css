@@ -1,12 +1,34 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/*
+  Fontes hospedadas no proprio sistema (pacotes @fontsource), nao mais pelo
+  Google Fonts: o PC da loja nem sempre tem internet boa, e sem a fonte a
+  tela caia numa fonte do Windows -- outra largura, outro peso, o layout
+  mexia. Variaveis (Outfit/Syne) trazem todos os pesos num arquivo so; so os
+  subconjuntos latin e latin-ext, que cobrem o portugues.
+*/
+@import "@fontsource-variable/outfit/wght.css";
+@import "@fontsource-variable/syne/wght.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-ext-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/ibm-plex-mono/latin-ext-500.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme {
-  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Syne", "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Outfit Variable", "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Syne Variable", "Syne", "Outfit Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /*
+    Piso de legibilidade: `text-xs` (usado ~150x, rodapes, dicas, rotulos
+    secundarios) passa de 12px pra 13px. Em monitor de loja de baixa
+    resolucao 12px de Outfit (peso 400) fica fino demais; 13px ainda cabe
+    nas tabelas e no PDV (conferido nas telas, ver commit).
+  */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.25rem;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -130,16 +152,19 @@
   --border: color-mix(in oklab, #1a1916 12%, transparent);
   --input: color-mix(in oklab, #1a1916 14%, transparent);
   --ring: #132449;
-  --success: #1c6e43;
+  --success: #18603a;
   --success-foreground: #f3f8f5;
-  --warning: #915612;
+  --warning: #7a480f;
   --warning-foreground: #fbf6ee;
   --info: #1c5869;
   --info-foreground: #f3f8f8;
   --sidebar: #141c30;
   --sidebar-foreground: #eaeff3;
   --sidebar-accent: #1c294a;
-  --sidebar-muted: color-mix(in oklab, #eaeff3 62%, transparent);
+  /* 70%, nao 62%: o texto secundario do item ATIVO (fundo mais claro que a
+     sidebar) ficava em 5,4:1 -- passa no AA mas e justo pra 12-13px. Agora
+     6,6:1 no item ativo e 7,8:1 no fundo. */
+  --sidebar-muted: color-mix(in oklab, #eaeff3 70%, transparent);
   /* 5, nao 3: todo grafico de barra "por categoria" (Comissoes, Mix de
      produtos, Aging...) usava so chart-1 pra TODAS as barras -- uma unica
      cor pintando categorias diferentes. Ciclo de 5 tons dentro da mesma
@@ -180,7 +205,7 @@
   --muted-foreground: #a8a399;
   --accent: #242a33;
   --accent-foreground: #c5d0dd;
-  --destructive: #de7c73;
+  --destructive: #e5968f;
   --destructive-foreground: #2a1210;
   --border: color-mix(in oklab, #edeae2 12%, transparent);
   --input: color-mix(in oklab, #edeae2 16%, transparent);
@@ -194,7 +219,7 @@
   --sidebar: #101216;
   --sidebar-foreground: #eaeff3;
   --sidebar-accent: #1a233d;
-  --sidebar-muted: color-mix(in oklab, #eaeff3 58%, transparent);
+  --sidebar-muted: color-mix(in oklab, #eaeff3 70%, transparent);
   --chart-1: #6d99d5;
   --chart-2: #a1d9d1;
   --chart-3: #e0bb7b;
@@ -460,11 +485,14 @@
   body {
     @apply bg-background text-foreground font-sans;
     font-feature-settings: "kern" 1, "liga" 1;
-    letter-spacing: -0.011em;
+    /* Sem espacamento negativo no texto corrido: -0,011em apertava as
+       letras de 12-14px em tela de baixa resolucao (o "r" e o "n" quase se
+       tocavam). O aperto fica so nos titulos grandes, logo abaixo. */
+    letter-spacing: 0;
   }
   h1, h2, h3 {
     text-wrap: balance;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.02em;
   }
   p {
     text-wrap: pretty;
@@ -632,9 +660,9 @@
   */
   .ed-label {
     font-family: var(--font-sans);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--color-muted-foreground);
   }
@@ -666,7 +694,7 @@
   .kpi-value {
     font-size: clamp(1.5rem, 1.15rem + 1.2vw, 2.125rem);
     line-height: 1.05;
-    letter-spacing: -0.045em;
+    letter-spacing: -0.02em;
   }
 
   .tile-grid {
@@ -840,8 +868,24 @@
     grid-template-areas: "main";
   }
 
+  /*
+    Fundo OPACO (o brilho ambiente vai composto por cima de uma cor solida),
+    sem `backdrop-filter`. O cabecalho era `bg-background/85 backdrop-blur`:
+    no Chrome do Windows, texto sobre camada translucida/com backdrop-filter
+    perde o ClearType e sai em escala de cinza -- as letras do topo (busca,
+    loja, usuario) ficavam visivelmente mais borradas que o resto da tela.
+    `fixed` alinha o brilho com o do `.app-canvas` no topo da pagina.
+  */
   .app-header {
     grid-area: header;
+    background:
+      radial-gradient(
+          ellipse 1100px 420px at 50% 0%,
+          color-mix(in oklab, var(--color-primary) 18%, transparent),
+          transparent 70%
+        )
+        no-repeat fixed,
+      var(--color-background);
   }
 
   .app-main {
@@ -1307,7 +1351,7 @@
     padding: 0 0.75rem;
     border-bottom: 1px solid var(--color-border);
     background: var(--color-card);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -1726,9 +1770,23 @@
     }
   }
 
-  @container topbar (max-width: 44rem) {
+  /* Cortes medidos, nao chutados: com o nome do usuario (139px) e o seletor de
+     loja (192px) ao lado, a busca global ficava com 87px numa janela de 1024px
+     e 110px numa de 900px -- um campo de busca onde nao cabe nem o placeholder.
+     Esconder o nome ate 56rem devolve ~145px a ela; estreitar a loja ate 48rem,
+     mais ~48px. */
+  @container topbar (max-width: 56rem) {
     .user-meta {
       display: none;
+    }
+  }
+
+  @container topbar (max-width: 48rem) {
+    .store-picker {
+      /* !important: o componente traz `w-48` como utility, que vence esta
+         camada -- sem isto a regra nunca valia (a do corte de 36rem, mais
+         abaixo, nunca valeu pelo mesmo motivo). */
+      width: 9rem !important;
     }
   }
 
@@ -1822,9 +1880,9 @@
     --border: color-mix(in oklab, #1a1916 12%, transparent);
     --input: color-mix(in oklab, #1a1916 14%, transparent);
     --ring: #132449;
-    --success: #1c6e43;
+    --success: #18603a;
     --success-foreground: #f3f8f5;
-    --warning: #915612;
+    --warning: #7a480f;
     --warning-foreground: #fbf6ee;
     --info: #1c5869;
     --info-foreground: #f3f8f8;

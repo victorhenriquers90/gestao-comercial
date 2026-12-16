@@ -163,7 +163,7 @@ export function RetentionGuide({
             </p>
           ) : null}
         </div>
-        <p className="mt-4 text-[11px] leading-snug text-muted-foreground">{TAX_TABLE_NOTE}</p>
+        <p className="mt-4 text-xs leading-snug text-muted-foreground">{TAX_TABLE_NOTE}</p>
       </article>
     </div>
   );

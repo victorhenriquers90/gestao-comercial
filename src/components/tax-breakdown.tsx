@@ -48,7 +48,7 @@ export function TaxBreakdown({
         ) : null}
       </div>
       {tax.note && !compact ? <p className="mt-3 text-xs text-muted-foreground">{tax.note}</p> : null}
-      {!compact ? <p className="mt-2 text-[11px] leading-snug text-muted-foreground">{TAX_TABLE_NOTE}</p> : null}
+      {!compact ? <p className="mt-2 text-xs leading-snug text-muted-foreground">{TAX_TABLE_NOTE}</p> : null}
     </Card>
   );
 }

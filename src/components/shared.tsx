@@ -126,7 +126,7 @@ export function KpiCard({
   return (
     <Card className={cn("kpi-card min-w-0", toneCardClass)}>
       <p className="ed-label">{label}</p>
-      <p className={cn("kpi-value font-display font-semibold tracking-tight tabular", toneClass)}>
+      <p className={cn("kpi-value font-display font-semibold tabular", toneClass)}>
         {value}
       </p>
       {/*

@@ -361,7 +361,11 @@ function FinanceiroPage() {
           })
         }
       >
-        <TabsList>
+        {/* Seis abas somam ~640px: no celular a barra (inline-flex, nao rola)
+            empurrava a PAGINA INTEIRA ~260px pro lado. Rola so a barra; a
+            barra de rolagem some porque, dentro dos 44px de altura fixa, ela
+            comeria o espaco das abas. */}
+        <TabsList className="max-w-full justify-start overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <TabsTrigger value="pagar">Contas a pagar</TabsTrigger>
           <TabsTrigger value="receber">Contas a receber</TabsTrigger>
           <TabsTrigger value="fluxo">Fluxo de caixa</TabsTrigger>

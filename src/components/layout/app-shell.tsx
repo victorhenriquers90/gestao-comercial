@@ -142,7 +142,7 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
           )}
         >
           {isPdvTablet ? null : (
-            <header className="app-header topbar no-print sticky top-0 z-20 h-16 border-b border-border bg-background/85 px-6 backdrop-blur-md">
+            <header className="app-header topbar no-print sticky top-0 z-20 h-16 border-b border-border px-6">
               <div className="topbar-start">
                 {isPdv ? null : (
                   <Button
@@ -211,7 +211,7 @@ function SidebarBody({
         <BrandMark tone="inverse" className="size-8 shrink-0" />
         {!collapsed ? (
           <div className="min-w-0">
-            <p className="truncate font-display text-sm font-semibold tracking-tight text-sidebar-foreground">
+            <p className="truncate font-display text-sm font-semibold text-sidebar-foreground">
               {APP_NAME}
             </p>
             <p className="truncate text-xs text-sidebar-muted">{tenant.companyName}</p>
@@ -375,7 +375,7 @@ function NotifBell() {
         <Button variant="ghost" size="icon" aria-label="Notificações" className="relative">
           <Bell className="size-4" />
           {items.length ? (
-            <span className="absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary px-0.5 text-[0.625rem] leading-none font-semibold text-primary-foreground tabular">
+            <span className="absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[0.6875rem] leading-none font-semibold text-primary-foreground tabular">
               {items.length > 9 ? "9+" : items.length}
             </span>
           ) : null}

@@ -410,7 +410,7 @@ function SecondaryAction({
       {kbd ? (
         <Kbd className="ml-auto">{kbd}</Kbd>
       ) : badge ? (
-        <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1.5 text-[0.6875rem] leading-none font-semibold text-primary-foreground tabular">
+        <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1.5 text-xs leading-none font-semibold text-primary-foreground tabular">
           {badge}
         </span>
       ) : null}
