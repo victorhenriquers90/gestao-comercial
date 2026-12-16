@@ -1,26 +1,49 @@
+import { BRAND_NAME, BRAND_SEGMENT } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
-export function BrandMark({
+/**
+ * Marca da Lavim Soft (a fita em "L"). E uma imagem com fundo transparente,
+ * entao serve igual sobre a barra lateral escura, o painel do login e o
+ * fundo claro do topbar -- nao ha variante clara/escura. O tamanho vem do
+ * `className` (caixa quadrada, `size-*`); a imagem se ajusta dentro dela
+ * mantendo a proporcao (a marca e ~1,2x mais larga que alta).
+ */
+export function BrandMark({ className }: { className?: string }) {
+  return (
+    <img
+      src="/brand/lavim-mark.webp"
+      alt=""
+      width={336}
+      height={276}
+      decoding="async"
+      draggable={false}
+      aria-hidden
+      className={cn("size-8 shrink-0 object-contain select-none", className)}
+    />
+  );
+}
+
+/**
+ * Nome da marca em TEXTO (nao imagem): fica nitido em qualquer tela e acompanha
+ * a cor do contexto (`text-*` no pai). Tipografia e a da prancha de identidade
+ * (Inter, caixa-alta, peso forte). O tamanho vem de `text-*` no `className`; o
+ * segmento ("Engenharia de Sistemas") se dimensiona em `em` a partir dele.
+ */
+export function BrandWordmark({
   className,
-  tone = "default",
+  segment = false,
 }: {
   className?: string;
-  tone?: "default" | "inverse";
+  segment?: boolean;
 }) {
-  const inverse = tone === "inverse";
   return (
-    <svg viewBox="0 0 32 32" className={cn("size-8", className)} aria-hidden>
-      <rect width="32" height="32" rx="8" className={inverse ? "fill-primary-foreground/15" : "fill-primary/10"} />
-      <rect x="6" y="8" width="14" height="16" rx="3" className={inverse ? "fill-primary-foreground" : "fill-primary"} />
-      <rect
-        x="12"
-        y="12"
-        width="14"
-        height="12"
-        rx="3"
-        className={inverse ? "fill-primary-foreground/70" : "fill-primary/70"}
-      />
-      <rect x="16" y="16" width="6" height="2" rx="1" className={inverse ? "fill-primary" : "fill-primary-foreground"} />
-    </svg>
+    <span className={cn("inline-flex flex-col font-brand leading-none", className)}>
+      <span className="font-extrabold tracking-[-0.02em] uppercase">{BRAND_NAME}</span>
+      {segment ? (
+        <span className="mt-[0.36em] text-[0.41em] font-medium tracking-[0.045em] whitespace-nowrap uppercase opacity-90">
+          {BRAND_SEGMENT}
+        </span>
+      ) : null}
+    </span>
   );
 }

@@ -2,6 +2,16 @@ export const APP_NAME = "Gestão Comercial";
 export const APP_TAGLINE = "Vendas, estoque e financeiro com clareza.";
 
 /**
+ * Quem faz o sistema (a software house), nao o produto: `APP_NAME` segue
+ * sendo "Gestão Comercial" nas abas, no PWA e no cartao de compartilhamento.
+ * Esta marca aparece na interface (barra lateral, login) e nunca nos
+ * documentos da loja -- recibo, holerite e etiqueta levam o nome da EMPRESA
+ * do cliente.
+ */
+export const BRAND_NAME = "Lavim Soft";
+export const BRAND_SEGMENT = "Engenharia de Sistemas";
+
+/**
  * Titulo de aba por rota -- antes TODA pagina do app mostrava sempre
  * "Gestão Comercial", sem diferenciar PDV/Vendas/Estoque entre si. Nenhuma
  * rota tinha `head()` proprio; so o root definia (ver __root.tsx), e o

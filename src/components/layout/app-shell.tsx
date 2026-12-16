@@ -11,7 +11,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BrandMark } from "@/components/brand";
+import { BrandMark, BrandWordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -33,7 +33,6 @@ import { UserButton } from "@/lib/auth/gates";
 import { runAction } from "@/lib/run-action";
 import { ensureCsrfCookie } from "@/lib/auth/client";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
-import { APP_NAME } from "@/lib/constants";
 import { NAV_GROUPS, NAV_ITEMS } from "@/lib/nav";
 import { can, ROLE_LABELS, type Role } from "@/lib/permissions";
 import { globalSearchFn, listNotificationsFn, markNotificationReadFn } from "@/lib/server/session";
@@ -208,13 +207,11 @@ function SidebarBody({
       <div
         className={cn("flex items-center gap-2.5 px-3 py-4", collapsed && "justify-center px-2")}
       >
-        <BrandMark tone="inverse" className="size-8 shrink-0" />
+        <BrandMark className="size-9" />
         {!collapsed ? (
           <div className="min-w-0">
-            <p className="truncate font-display text-sm font-semibold text-sidebar-foreground">
-              {APP_NAME}
-            </p>
-            <p className="truncate text-xs text-sidebar-muted">{tenant.companyName}</p>
+            <BrandWordmark className="text-sm text-sidebar-foreground" />
+            <p className="mt-1 truncate text-xs text-sidebar-muted">{tenant.companyName}</p>
           </div>
         ) : null}
       </div>

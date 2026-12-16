@@ -1,7 +1,7 @@
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Eye, EyeOff, Lock, Mail, Store, User } from "lucide-react";
 import { useState, type FormEvent, useEffect, useRef } from "react";
-import { BrandMark } from "@/components/brand";
+import { BrandMark, BrandWordmark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -220,20 +220,26 @@ function LoginPage() {
         />
         <div className="login-hero-overlay" />
         <div className="relative z-[1] flex h-full flex-col justify-end p-10 xl:p-14">
-          <div className="flex items-center gap-3">
-            <BrandMark className="size-10" tone="inverse" />
-            <p className="ed-label text-primary-foreground/80">{APP_NAME}</p>
+          {/* A sombra garante a leitura do nome sobre qualquer trecho da foto
+              (a camisa branca da crianca passa justo atras desta linha). */}
+          <div className="flex items-center gap-4 drop-shadow-[0_1px_10px_rgb(0_0_0/0.5)]">
+            <BrandMark className="size-16" />
+            <BrandWordmark segment className="text-3xl text-primary-foreground" />
           </div>
-          <p className="mt-6 max-w-sm font-display text-2xl leading-snug font-semibold text-primary-foreground xl:text-3xl">
+          <p className="ed-label mt-10 text-primary-foreground/80">{APP_NAME}</p>
+          <p className="mt-2 max-w-sm font-display text-2xl leading-snug font-semibold text-primary-foreground xl:text-3xl">
             Acesse o PDV, a folha e o caixa da operação.
           </p>
         </div>
       </div>
       <section className="login-form-panel flex items-center justify-center px-6 py-10">
         <div className="login-card animate-in fade-in-0 duration-300 p-8 sm:p-12">
-            <div className="mb-7 flex items-center gap-3 lg:hidden">
-              <BrandMark className="size-10" />
-              <p className="ed-label">{APP_NAME}</p>
+            <div className="mb-7 lg:hidden">
+              <div className="flex items-center gap-3">
+                <BrandMark className="size-12" />
+                <BrandWordmark segment className="text-2xl" />
+              </div>
+              <p className="ed-label mt-3">{APP_NAME}</p>
             </div>
 
             <h1 className="font-display text-4xl leading-[1.05] font-bold tracking-tight sm:text-5xl">
