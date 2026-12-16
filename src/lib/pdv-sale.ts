@@ -130,6 +130,24 @@ export function paymentStatus(payments: readonly PaymentLike[], total: number): 
 }
 
 /**
+ * O operador mudou o VALOR de uma linha de pagamento. O "valor recebido" do
+ * dinheiro nasce igual ao valor (o dialogo preenche os dois juntos); se
+ * continua igual, ele acompanha a mudanca. Se o operador digitou outra nota
+ * (R$ 100 pra uma conta de R$ 44,91), o que ele digitou manda.
+ *
+ * Sem isso, dividir R$ 44,91 em R$ 20 no dinheiro + PIX deixava o recebido
+ * preso em R$ 44,91: a tela mostrava "Recebido R$ 69,82" e o comprovante
+ * imprimia um troco de R$ 24,91 que ninguem deu.
+ */
+export function editarValorDoPagamento<T extends PaymentLike>(row: T, novoValor: string): T {
+  const acompanhava =
+    row.method === "dinheiro" &&
+    row.received.trim() !== "" &&
+    Math.abs(valorDigitado(row.received) - valorDigitado(row.amount)) < 0.005;
+  return { ...row, amount: novoValor, received: acompanhava ? novoValor : row.received };
+}
+
+/**
  * Quantidade digitada na linha do cupom. Aceita "3", "1,5" e "1.5";
  * devolve null pro que nao e quantidade valida (vazio, zero, negativo,
  * texto) -- quem chama mantem o valor anterior em vez de gravar lixo.

@@ -21,7 +21,7 @@ import { MAX_INSTALLMENTS } from "@/lib/card";
 import { CARD_BRANDS, PAYMENT_LABELS, PAYMENT_METHODS, type PaymentMethod } from "@/lib/constants";
 import { MAX_CREDIARIO_INSTALLMENTS } from "@/lib/crediario";
 import { formatBRL } from "@/lib/format";
-import { valorDigitado, type PaymentStatus } from "@/lib/pdv-sale";
+import { editarValorDoPagamento, valorDigitado, type PaymentStatus } from "@/lib/pdv-sale";
 import { cn } from "@/lib/utils";
 import { emptyPay, PDV_FINISH_CLASS, resumoCrediario, type PayRow } from "./sale-model";
 
@@ -146,7 +146,9 @@ export function PaymentDialog(p: Props) {
                   <MoneyField
                     label="Valor"
                     value={row.amount}
-                    onChange={(v) => set(idx, { amount: v })}
+                    onChange={(v) =>
+                      p.onPayments(p.payments.map((r, i) => (i === idx ? editarValorDoPagamento(r, v) : r)))
+                    }
                     autoFocus={idx === 0 && row.method !== "dinheiro"}
                   />
                   {row.method === "dinheiro" ? (

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  editarValorDoPagamento,
   lineDiscountWithExtra,
   operatorPctOf,
   parseQuantity,
@@ -168,6 +169,44 @@ describe("paymentStatus", () => {
   it("valor ilegivel conta zero na previa", () => {
     assert.equal(valorDigitado("abc"), 0);
     assert.equal(paymentStatus([{ method: "pix", amount: "abc", received: "" }], 10).paid, 0);
+  });
+});
+
+describe("editarValorDoPagamento -- recebido acompanha o valor, a nota digitada nao", () => {
+  it("dinheiro com recebido igual ao valor: dividir a conta leva o recebido junto", () => {
+    // Bug real: R$ 44,91 dividido em R$ 20 dinheiro + PIX deixava o recebido
+    // em 44,91 e o comprovante imprimia troco de R$ 24,91 que ninguem deu.
+    const row = editarValorDoPagamento({ method: "dinheiro", amount: "44,91", received: "44,91" }, "20");
+    assert.equal(row.amount, "20");
+    assert.equal(row.received, "20");
+    const s = paymentStatus(
+      [row, { method: "pix", amount: "24,91", received: "" }],
+      44.91,
+    );
+    assert.equal(s.remaining, 0);
+    assert.equal(s.change, 0);
+  });
+
+  it("nota digitada pelo operador (R$ 100 pra R$ 44,91) manda, mesmo mudando o valor", () => {
+    const row = editarValorDoPagamento({ method: "dinheiro", amount: "44,91", received: "100" }, "30");
+    assert.equal(row.amount, "30");
+    assert.equal(row.received, "100");
+  });
+
+  it("recebido vazio continua vazio (o servidor usa o valor)", () => {
+    const row = editarValorDoPagamento({ method: "dinheiro", amount: "44,91", received: "" }, "20");
+    assert.equal(row.received, "");
+  });
+
+  it("outras formas nao ganham recebido", () => {
+    const row = editarValorDoPagamento({ method: "pix", amount: "44,91", received: "" }, "20");
+    assert.equal(row.amount, "20");
+    assert.equal(row.received, "");
+  });
+
+  it("igualdade vale por numero, nao por texto (44,9 e 44,90)", () => {
+    const row = editarValorDoPagamento({ method: "dinheiro", amount: "44,9", received: "44,90" }, "10");
+    assert.equal(row.received, "10");
   });
 });
 

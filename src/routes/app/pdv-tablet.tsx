@@ -151,7 +151,7 @@ function PdvTabletPage() {
             }}
           >
             <LockKeyhole className="size-5 shrink-0 text-warning" />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-40 flex-1">
               <p className="text-base font-medium">Caixa fechado</p>
               <p className="text-sm text-muted-foreground">Abra o caixa para registrar vendas nesta loja.</p>
             </div>

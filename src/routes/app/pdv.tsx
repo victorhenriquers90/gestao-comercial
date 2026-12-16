@@ -225,7 +225,10 @@ function PdvPage() {
             }}
           >
             <LockKeyhole className="size-5 shrink-0 text-warning" />
-            <div className="min-w-0 flex-1">
+            {/* min-w-40: sem largura minima o texto parte de 0px e o flex-wrap
+                nunca desce o campo/botao -- no celular sobrava ~44px de coluna,
+                uma palavra por linha. */}
+            <div className="min-w-40 flex-1">
               <p className="text-sm font-medium">Caixa fechado</p>
               <p className="text-xs text-muted-foreground">
                 Abra o caixa para registrar vendas nesta loja.
