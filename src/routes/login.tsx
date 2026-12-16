@@ -1,7 +1,7 @@
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Eye, EyeOff, Lock, Mail, Store, User } from "lucide-react";
 import { useState, type FormEvent, useEffect, useRef } from "react";
-import { BrandMark, BrandWordmark } from "@/components/brand";
+import { BrandLockup, BrandMark } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -220,12 +220,12 @@ function LoginPage() {
         />
         <div className="login-hero-overlay" />
         <div className="relative z-[1] flex h-full flex-col justify-end p-10 xl:p-14">
-          {/* A sombra garante a leitura do nome sobre qualquer trecho da foto
-              (a camisa branca da crianca passa justo atras desta linha). */}
-          <div className="flex items-center gap-4 drop-shadow-[0_1px_10px_rgb(0_0_0/0.5)]">
-            <BrandMark className="size-16" />
-            <BrandWordmark segment className="text-3xl text-primary-foreground" />
-          </div>
+          {/* Logo oficial completa (texto branco). A sombra garante a leitura sobre
+              qualquer trecho da foto (a camisa branca da crianca passa justo atras). */}
+          <BrandLockup
+            tone="light"
+            className="h-16 [filter:drop-shadow(0_1px_1.5px_rgb(0_0_0/0.65))_drop-shadow(0_2px_14px_rgb(0_0_0/0.5))] xl:h-20"
+          />
           {/* Nome do sistema como titulo do painel (antes era uma etiqueta de 12px
               em caixa alta, que sumia sobre a foto). A marca da Lavim Soft fica
               acima como assinatura de quem faz; o produto e o que o cliente usa. */}
@@ -240,10 +240,7 @@ function LoginPage() {
       <section className="login-form-panel flex items-center justify-center px-6 py-10">
         <div className="login-card animate-in fade-in-0 duration-300 p-8 sm:p-12">
             <div className="mb-7 lg:hidden">
-              <div className="flex items-center gap-3">
-                <BrandMark className="size-12" />
-                <BrandWordmark segment className="text-2xl" />
-              </div>
+              <BrandLockup tone="dark" className="h-14" />
               <p className="mt-4 font-display text-2xl leading-none font-bold tracking-tight">
                 {APP_NAME}
               </p>
