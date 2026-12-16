@@ -10,7 +10,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { assertCan, can } from "@/lib/permissions";
+import { assertCan, can, SEM_PERMISSAO } from "@/lib/permissions";
 import { num, nullableStr, str } from "@/lib/utils";
 import {
   allocateHeaderDiscount,
@@ -380,7 +380,7 @@ export const refreshNfceStatusFn = createServerFn({ method: "POST" })
     // duas telas que chamam isto (vendas.tsx pede sales.read, pdv.tsx
     // pede pdv.sell).
     if (!can(tenant.role, "sales.read") && !can(tenant.role, "pdv.sell")) {
-      throw new Error("Sem permissão para esta ação.");
+      throw new Error(SEM_PERMISSAO);
     }
     return atualizarStatusNfce(sql, tenant, data.saleId);
   });

@@ -6,6 +6,7 @@ import { DiscountDialog } from "@/components/pdv/discount-dialog";
 import { HeldSalesDialog } from "@/components/pdv/held-sales-dialog";
 import { NfceStatus } from "@/components/pdv/nfce-status";
 import { PaymentDialog } from "@/components/pdv/payment-dialog";
+import { PdvAccessGate } from "@/components/pdv/pdv-access-gate";
 import { ProductSearch } from "@/components/pdv/product-search";
 import { SaleBar } from "@/components/pdv/sale-bar";
 import { receiptCompany } from "@/components/pdv/sale-model";
@@ -34,6 +35,14 @@ export const Route = createFileRoute("/app/pdv-tablet")({
 });
 
 function PdvTabletPage() {
+  return (
+    <PdvAccessGate>
+      <PdvTabletScreen />
+    </PdvAccessGate>
+  );
+}
+
+function PdvTabletScreen() {
   const { isFullscreen, enter: enterFullscreen } = useFullscreen();
   function handleSignOut() {
     if (!window.confirm("Sair da conta neste tablet?")) return;

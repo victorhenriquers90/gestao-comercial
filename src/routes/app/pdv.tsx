@@ -7,6 +7,7 @@ import { DiscountDialog } from "@/components/pdv/discount-dialog";
 import { HeldSalesDialog } from "@/components/pdv/held-sales-dialog";
 import { NfceStatus } from "@/components/pdv/nfce-status";
 import { PaymentDialog } from "@/components/pdv/payment-dialog";
+import { PdvAccessGate } from "@/components/pdv/pdv-access-gate";
 import { ProductSearch } from "@/components/pdv/product-search";
 import { SaleBar } from "@/components/pdv/sale-bar";
 import { SalePanel } from "@/components/pdv/sale-panel";
@@ -25,6 +26,14 @@ export const Route = createFileRoute("/app/pdv")({
 });
 
 function PdvPage() {
+  return (
+    <PdvAccessGate>
+      <PdvScreen />
+    </PdvAccessGate>
+  );
+}
+
+function PdvScreen() {
   const pdv = usePdvSale();
   const {
     activeStore,

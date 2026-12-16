@@ -4,6 +4,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { labelTileStyle } from "@/lib/chart";
 import { formatBRL } from "@/lib/format";
+import { SEM_PERMISSAO } from "@/lib/permissions";
 import { searchPosFn } from "@/lib/server/catalog";
 import { cn } from "@/lib/utils";
 import type { Hit } from "./sale-model";
@@ -39,6 +40,7 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
   const [status, setStatus] = useState<Status>("idle");
   const [active, setActive] = useState(0);
   const [aberto, setAberto] = useState(false);
+  const [semPermissao, setSemPermissao] = useState(false);
   const listId = useId();
   const seq = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
@@ -73,9 +75,10 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
         setHits(rows);
         setActive(0);
         setStatus("done");
-      } catch {
+      } catch (e) {
         if (minha !== seq.current) return;
         setHits([]);
+        setSemPermissao(e instanceof Error && e.message === SEM_PERMISSAO);
         setStatus("error");
       }
     }, 120);
@@ -160,7 +163,9 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
           {status === "error" ? (
             <p className="flex items-center gap-2 px-4 py-3 text-sm text-destructive" role="alert">
               <TriangleAlert className="size-4 shrink-0" />
-              Não foi possível buscar agora. Verifique a conexão e tente de novo.
+              {semPermissao
+                ? "Seu perfil não tem permissão para buscar produtos."
+                : "Não foi possível buscar agora. Verifique a conexão e tente de novo."}
             </p>
           ) : status === "done" && hits.length === 0 ? (
             <div className="flex items-center gap-3 px-4 py-3 text-sm" role="status">

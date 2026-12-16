@@ -13,7 +13,7 @@ import {
 import { clampIss, computeNetCommission, ISS_DEFAULT, resolveTaxProfile, taxToJson, type TaxResult } from "@/lib/tax";
 import type { Sql } from "@/lib/db";
 import { type Row } from "@/lib/json";
-import { assertCan, can } from "@/lib/permissions";
+import { assertCan, can, SEM_PERMISSAO } from "@/lib/permissions";
 import { num } from "@/lib/utils";
 import { assertOwned, audit, auditUpdate, requireTenant } from "./context";
 
@@ -509,7 +509,7 @@ export const simulateCommissionFn = createServerFn({ method: "POST" })
       nada a ver com isso: estoque e financeiro.
     */
     if (!can(tenant.role, "pdv.sell") && !can(tenant.role, "sellers.read")) {
-      throw new Error("Sem permissão para esta ação.");
+      throw new Error(SEM_PERMISSAO);
     }
     const [seller] = await sql<{ id: number; name: string; commission_pct: string | number }>`
       select id, name, commission_pct from sellers

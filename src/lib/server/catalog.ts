@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { assertCan, can } from "@/lib/permissions";
+import { assertCan, can, SEM_PERMISSAO } from "@/lib/permissions";
 import { ncmValidSql, parseCfop, parseNcm } from "@/lib/ncm";
 import { num } from "@/lib/utils";
 import {
@@ -595,7 +595,7 @@ export const searchPosFn = createServerFn({ method: "POST" })
       !can(tenant.role, "products.read") &&
       !can(tenant.role, "stock.read")
     ) {
-      throw new Error("Sem permissão para esta ação.");
+      throw new Error(SEM_PERMISSAO);
     }
     /*
       O custo so vai pra quem ja pode ve-lo em outro lugar do sistema (a tela

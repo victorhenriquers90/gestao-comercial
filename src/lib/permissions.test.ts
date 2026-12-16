@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { can, type Perm, type Role } from "./permissions.ts";
+import { assertCan, can, SEM_PERMISSAO, type Perm, type Role } from "./permissions.ts";
 
 /**
  * O papel "pdv" existe para o terminal de caixa e nada mais: a regra do
@@ -34,6 +34,24 @@ describe("papel pdv", () => {
       assert.equal(can("pdv", perm), true);
     });
   }
+});
+
+/**
+ * A tela do PDV (/app/pdv e /app/pdv-tablet) barra quem nao tem pdv.sell, e a
+ * busca do PDV reconhece o erro do servidor comparando com SEM_PERMISSAO --
+ * por isso a mensagem e a regra ficam fixas aqui.
+ */
+describe("acesso a tela do PDV", () => {
+  it("estoque e financeiro nao vendem; os demais papeis sim", () => {
+    const papeis: Role[] = ["admin", "gerente", "vendedor", "caixa", "pdv", "estoque", "financeiro"];
+    const vendem = papeis.filter((r) => can(r, "pdv.sell"));
+    assert.deepEqual(vendem, ["admin", "gerente", "vendedor", "caixa", "pdv"]);
+  });
+
+  it("assertCan recusa com a mensagem que a busca do PDV reconhece", () => {
+    assert.throws(() => assertCan("financeiro", "pdv.sell"), { message: SEM_PERMISSAO });
+    assert.doesNotThrow(() => assertCan("caixa", "pdv.sell"));
+  });
 });
 
 describe("fronteira de leitura por papel", () => {

@@ -188,8 +188,10 @@ export function can(role: Role, perm: Perm): boolean {
   return ROLE_PERMS[role].includes(perm);
 }
 
+export const SEM_PERMISSAO = "Sem permissão para esta ação.";
+
 export function assertCan(role: Role, perm: Perm): void {
   if (!can(role, perm)) {
-    throw new Error("Sem permissão para esta ação.");
+    throw new Error(SEM_PERMISSAO);
   }
 }
