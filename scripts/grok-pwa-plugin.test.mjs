@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -494,6 +494,40 @@ test("renders the manifest with the per-app name", () => {
   assert.equal(manifest.name, "Wild Race");
   assert.equal(manifest.short_name, "Wild Race");
   assert.equal(manifest.icons[0].src, "/__grok/icon-180.png");
+});
+
+test("manifest name follows the site title on hosts that are not *.grok.me", () => {
+  // Sem isso o app instalado (e a barra de tarefas) mostrava "Grok App" em
+  // Vercel / dominio proprio, porque o nome so era derivado de hosts *.grok.me.
+  const site = { title: "Gestão Comercial" };
+  for (const host of ["gestao-comercial-tawny-mu.vercel.app", "www.lavimsoft.com.br", "", undefined]) {
+    const manifest = JSON.parse(renderWebManifest(host, site));
+    assert.equal(manifest.name, "Gestão Comercial");
+    assert.equal(manifest.short_name, "Gestão Comercial");
+  }
+  // sem titulo no site, o comportamento antigo continua valendo
+  assert.equal(JSON.parse(renderWebManifest("wild-race.grok.me", {})).name, "Wild Race");
+  assert.equal(JSON.parse(renderWebManifest("www.lavimsoft.com.br", {})).name, "Grok App");
+});
+
+test("install tutorial page uses the site title, not the Grok fallback", () => {
+  const html = renderInstallPage("www.lavimsoft.com.br", "/?install=1&platform=ios", {
+    title: "Gestão Comercial",
+  });
+  assert.match(html, /<title>Add Gestão Comercial to your Home Screen<\/title>/);
+  assert.equal(html.includes("Grok App"), false);
+});
+
+test("manifest lists the 192 and 512 icons and the files exist", () => {
+  const manifest = JSON.parse(renderWebManifest("www.lavimsoft.com.br", { title: "X" }));
+  const sizes = manifest.icons.map((icon) => icon.sizes);
+  assert.ok(sizes.includes("192x192") && sizes.includes("512x512"));
+  for (const icon of manifest.icons) {
+    assert.ok(
+      existsSync(join(TEMPLATE_ROOT, "public", icon.src)),
+      `${icon.src} listed in the manifest but missing in public/`,
+    );
+  }
 });
 
 // Tripwires: the deployed-app path only works if Nitro scans server/ — an
