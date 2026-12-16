@@ -226,8 +226,13 @@ function LoginPage() {
             <BrandMark className="size-16" />
             <BrandWordmark segment className="text-3xl text-primary-foreground" />
           </div>
-          <p className="ed-label mt-10 text-primary-foreground/80">{APP_NAME}</p>
-          <p className="mt-2 max-w-sm font-display text-2xl leading-snug font-semibold text-primary-foreground xl:text-3xl">
+          {/* Nome do sistema como titulo do painel (antes era uma etiqueta de 12px
+              em caixa alta, que sumia sobre a foto). A marca da Lavim Soft fica
+              acima como assinatura de quem faz; o produto e o que o cliente usa. */}
+          <p className="mt-9 font-display text-4xl leading-none font-bold tracking-tight text-primary-foreground drop-shadow-[0_1px_12px_rgb(0_0_0/0.55)] xl:text-5xl">
+            {APP_NAME}
+          </p>
+          <p className="mt-3 max-w-sm text-lg leading-snug font-medium text-primary-foreground drop-shadow-[0_1px_8px_rgb(0_0_0/0.5)] xl:text-xl">
             Acesse o PDV, a folha e o caixa da operação.
           </p>
         </div>
@@ -239,7 +244,9 @@ function LoginPage() {
                 <BrandMark className="size-12" />
                 <BrandWordmark segment className="text-2xl" />
               </div>
-              <p className="ed-label mt-3">{APP_NAME}</p>
+              <p className="mt-4 font-display text-2xl leading-none font-bold tracking-tight">
+                {APP_NAME}
+              </p>
             </div>
 
             <h1 className="font-display text-4xl leading-[1.05] font-bold tracking-tight sm:text-5xl">
