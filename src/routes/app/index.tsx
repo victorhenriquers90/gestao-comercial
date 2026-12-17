@@ -13,6 +13,7 @@ import {
   YAxis,
 } from "recharts";
 import { KpiCard, PageHeader, PageSkeleton, QueryError } from "@/components/shared";
+import { ShiftDashboard } from "@/components/shift-dashboard";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
@@ -23,7 +24,7 @@ import { pageTitle } from "@/lib/constants";
 import { PERIOD_OPTIONS, type PeriodKey } from "@/lib/period";
 import { can } from "@/lib/permissions";
 import { NAV_ITEMS } from "@/lib/nav";
-import { dashboardFn } from "@/lib/server/insight";
+import { dashboardFn, myShiftFn } from "@/lib/server/insight";
 import { listSellersFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
 
@@ -39,13 +40,27 @@ function DashboardPage() {
   const setSellerId = useSelection((s) => s.setSellerId);
   const [period, setPeriod] = useState<PeriodKey>("month");
   const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
-  const sellers = useQuery({ queryKey: ["sellers"], queryFn: () => listSellersFn() });
+  const role = tenant.data?.role;
+  const lojaInteira = !!role && can(role, "dashboard.store");
+  const sellers = useQuery({
+    queryKey: ["sellers"],
+    queryFn: () => listSellersFn(),
+    enabled: lojaInteira,
+  });
+  const soTurno = !!role && can(role, "dashboard.read") && !lojaInteira;
+  const activeStore = storeId ?? tenant.data?.defaultStoreId ?? 0;
   const dash = useQuery({
     queryKey: ["dashboard", period, storeId, sellerId],
     queryFn: () =>
       dashboardFn({
         data: { period, storeId: storeId ?? undefined, sellerId: sellerId ?? undefined },
       }),
+    enabled: lojaInteira,
+  });
+  const shift = useQuery({
+    queryKey: ["my-shift", activeStore],
+    queryFn: () => myShiftFn({ data: { storeId: activeStore } }),
+    enabled: soTurno && activeStore > 0,
   });
 
   const chart = useMemo(
@@ -72,7 +87,15 @@ function DashboardPage() {
     const firstAllowed = NAV_ITEMS.find((i) => i.href !== "/app" && can(tenant.data!.role, i.perm));
     return <Navigate to={firstAllowed?.href ?? "/login"} />;
   }
-  if (dash.isPending) return <PageSkeleton cards={8} />;
+  if (soTurno) {
+    if (shift.error) return <QueryError error={shift.error} fallback="Erro ao carregar o seu turno." />;
+    if (!shift.data) return <PageSkeleton cards={3} />;
+    return (
+      <ShiftDashboard shift={shift.data} companyName={tenant.data?.companyName ?? "Sua loja"} />
+    );
+  }
+  if (tenant.error) return <QueryError error={tenant.error} fallback="Erro ao carregar o painel." />;
+  if (!tenant.data || dash.isPending) return <PageSkeleton cards={8} />;
   if (dash.error) {
     return <QueryError error={dash.error} fallback="Erro ao carregar o painel." />;
   }
@@ -128,7 +151,7 @@ function DashboardPage() {
           trend={{ value: d.trend.ticket, label: "vs anterior" }}
         />
         {/* Lucro/contas a pagar-receber/saldo sao dado de dono/gerente, nao
-            de quem opera o balcao -- "vendedor"/"caixa" tem dashboard.read
+            de quem opera o balcao -- "vendedor" tem dashboard.store
             (faturamento/ranking do dia) mas nao finance.read. O servidor
             ja zera esses campos pra quem nao pode ver (insight.ts); aqui
             o card some de vez, em vez de mostrar "R$ 0,00" como se o lucro

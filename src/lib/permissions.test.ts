@@ -61,6 +61,26 @@ describe("fronteira de leitura por papel", () => {
     assert.deepEqual(comAcesso.sort(), ["admin", "financeiro", "gerente"]);
   });
 
+  /**
+   * O caixa ve o painel so do proprio turno. dashboardFn (loja inteira) exige
+   * dashboard.store, entao se o caixa ganhasse essa permissao ele voltaria a
+   * enxergar faturamento e ranking da loja toda -- este teste avisa.
+   */
+  it("caixa le o painel mas so do proprio turno", () => {
+    assert.equal(can("caixa", "dashboard.read"), true);
+    assert.equal(can("caixa", "dashboard.store"), false);
+    assert.equal(can("pdv", "dashboard.store"), false);
+  });
+
+  it("dashboard.store anda junto com dashboard.read nos demais papeis", () => {
+    const papeis: Role[] = ["admin", "gerente", "vendedor", "caixa", "pdv", "estoque", "financeiro"];
+    for (const papel of papeis) {
+      if (can(papel, "dashboard.store")) assert.equal(can(papel, "dashboard.read"), true, papel);
+    }
+    const loja = papeis.filter((r) => can(r, "dashboard.store"));
+    assert.deepEqual(loja, ["admin", "gerente", "vendedor", "estoque", "financeiro"]);
+  });
+
   it("vendedor nao mexe em produto", () => {
     assert.equal(can("vendedor", "products.write"), false);
   });

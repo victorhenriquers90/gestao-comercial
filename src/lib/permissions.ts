@@ -32,6 +32,12 @@ export const DEFAULT_DISCOUNT_LIMIT: Record<Role, number> = {
 
 export type Perm =
   | "dashboard.read"
+  /**
+   * Ver o painel da LOJA inteira (faturamento, ranking de vendedores, metas,
+   * evolucao). Quem tem so dashboard.read -- o caixa -- ve apenas o proprio
+   * turno: as vendas que ele mesmo registrou desde que o caixa foi aberto.
+   */
+  | "dashboard.store"
   | "pdv.sell"
   | "pdv.discount"
   | "pdv.price_override"
@@ -86,6 +92,7 @@ export type Perm =
 
 const ALL: Perm[] = [
   "dashboard.read",
+  "dashboard.store",
   "pdv.sell",
   "pdv.discount",
   "pdv.price_override",
@@ -127,6 +134,7 @@ const ROLE_PERMS: Record<Role, Perm[]> = {
   gerente: ALL.filter((p) => p !== "users.write" && p !== "settings.write"),
   vendedor: [
     "dashboard.read",
+    "dashboard.store",
     "pdv.sell",
     "pdv.discount",
     "sales.read",
@@ -157,6 +165,7 @@ const ROLE_PERMS: Record<Role, Perm[]> = {
   pdv: ["pdv.sell", "pdv.discount", "customers.read", "cash.read", "cash.write"],
   estoque: [
     "dashboard.read",
+    "dashboard.store",
     "products.read",
     "products.write",
     "stock.read",
@@ -169,6 +178,7 @@ const ROLE_PERMS: Record<Role, Perm[]> = {
   ],
   financeiro: [
     "dashboard.read",
+    "dashboard.store",
     "sales.read",
     "finance.read",
     "finance.write",

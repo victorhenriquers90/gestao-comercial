@@ -1142,7 +1142,7 @@ export const getSaleFn = createServerFn({ method: "POST" })
     // liquido e o mesmo dado de folha que essas correcoes ja escondem. O
     // valor bruto da comissao (amount/percent) continua visivel: e a mesma
     // informacao de performance que o ranking do Dashboard ja mostra pra
-    // qualquer um com dashboard.read.
+    // qualquer um com dashboard.store.
     const podeVerFolha = can(tenant.role, "sellers.write");
     // `sale` (abaixo) e o `s.*` cru da query -- inclui `cost_total`, que a
     // tela de Vendas nunca renderiza hoje, mas o payload da função vai pro

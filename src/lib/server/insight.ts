@@ -3,7 +3,7 @@ import { authMiddleware } from "@/lib/auth/middleware";
 import { assertCan, can } from "@/lib/permissions";
 import { resolvePeriod, type PeriodKey } from "@/lib/period";
 import { num } from "@/lib/utils";
-import { assertStoreOptional, requireTenant } from "./context";
+import { assertStore, assertStoreOptional, requireTenant } from "./context";
 import { ymdLocal } from "@/lib/local-date";
 
 function andEq(params: unknown[], column: string, value: number | null | undefined) {
@@ -80,9 +80,11 @@ export const dashboardFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
-    assertCan(tenant.role, "dashboard.read");
+    // dashboard.store, nao dashboard.read: o caixa le o painel, mas so do
+    // proprio turno (myShiftFn) -- este aqui devolve a loja inteira.
+    assertCan(tenant.role, "dashboard.store");
     return sql.transaction(async (sql) => {
-      // "vendedor"/"caixa" tem dashboard.read (pra ver faturamento/ranking do
+      // "vendedor" tem dashboard.read (pra ver faturamento/ranking do
       // dia), mas NAO finance.read -- lucro, contas a pagar/receber, saldo e
       // os agregados de folha (comissao pendente, retencao, encargos) sao
       // dado do dono/gerente, nao do balcao. Sem este corte, qualquer
@@ -454,6 +456,85 @@ export const dashboardFn = createServerFn({ method: "POST" })
           store: p.store ?? "—",
         })),
         targets: targetRows,
+      };
+    });
+  });
+
+/**
+ * Painel do caixa: so o que ELE vendeu no turno atual.
+ *
+ * "Turno" = o caixa aberto da loja (`cash_registers.status = 'open'`), de
+ * `opened_at` ate agora. As vendas nao guardam o id do caixa, entao o corte e
+ * pelo operador (`sales.user_id`) + loja + `sold_at >= opened_at`. De
+ * proposito NAO traz forma de pagamento nem total em dinheiro: o fechamento
+ * do caixa e cego (`cash.reveal`), e somar dinheiro vendido aqui entregaria o
+ * esperado da gaveta pela porta dos fundos.
+ */
+export const myShiftFn = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((d: { storeId: number }) => d)
+  .handler(async ({ context, data }) => {
+    const { sql, tenant } = await requireTenant(context.userId);
+    assertCan(tenant.role, "dashboard.read");
+    return sql.transaction(async (sql) => {
+      await assertStore(sql, tenant, data.storeId);
+
+      const [reg] = await sql.query<{ opened_at: string | Date }>(
+        `select opened_at from cash_registers
+          where company_id = $1 and store_id = $2 and status = 'open'
+          order by opened_at desc limit 1`,
+        [tenant.companyId, data.storeId],
+      );
+      if (!reg) {
+        return {
+          open: false as const,
+          openedAt: null,
+          revenue: 0,
+          salesCount: 0,
+          ticket: 0,
+          topProducts: [] as { name: string; qty: number; total: number }[],
+        };
+      }
+
+      const params = [tenant.companyId, data.storeId, tenant.userId, reg.opened_at];
+      const [k] = await sql.query<{ revenue: string | number; sales: number }>(
+        `select coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as revenue,
+                count(*)::int as sales
+           from sales s
+           ${RETURN_BY_SALE}
+          where s.company_id = $1 and s.store_id = $2 and s.user_id = $3
+            and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
+            and s.sold_at >= $4`,
+        params,
+      );
+      const top = await sql.query<{ name: string; qty: string | number; total: string | number }>(
+        `select si.description as name,
+                sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
+                sum(si.total - coalesce(ret.returned_amount,0)) as total
+           from sale_items si
+           join sales s on s.id = si.sale_id
+           left join lateral (
+             select coalesce(sum(ri.quantity),0) as returned_qty,
+                    coalesce(sum(ri.amount),0) as returned_amount
+               from return_items ri where ri.sale_item_id = si.id
+           ) ret on true
+          where s.company_id = $1 and s.store_id = $2 and s.user_id = $3
+            and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
+            and s.sold_at >= $4
+          group by si.description
+          order by total desc limit 6`,
+        params,
+      );
+
+      const revenue = num(k?.revenue);
+      const salesCount = num(k?.sales);
+      return {
+        open: true as const,
+        openedAt: new Date(reg.opened_at).toISOString(),
+        revenue,
+        salesCount,
+        ticket: salesCount ? revenue / salesCount : 0,
+        topProducts: top.map((p) => ({ name: p.name, qty: num(p.qty), total: num(p.total) })),
       };
     });
   });
