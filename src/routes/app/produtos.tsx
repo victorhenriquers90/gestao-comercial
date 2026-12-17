@@ -408,7 +408,7 @@ function ProdutosPage() {
               }
               {...(podeGerenciarProdutos ? clickableRow(() => void openForEdit(p.id)) : {})}
             >
-              <Td>
+              <Td className="min-w-52">
                 <div className="flex items-center gap-3">
                   <span className="tile-photo size-10 shrink-0" style={p.imageUrl ? undefined : labelTileStyle(p.name)}>
                     {p.imageUrl ? (
@@ -425,7 +425,7 @@ function ProdutosPage() {
                   </div>
                 </div>
               </Td>
-              <Td>{p.sku ?? "—"}</Td>
+              <Td className="tabular">{p.sku ?? "—"}</Td>
               <Td>
                 {p.category ? (
                   <span className="inline-flex items-center gap-1.5">

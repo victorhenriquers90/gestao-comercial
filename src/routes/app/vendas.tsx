@@ -250,7 +250,6 @@ function VendasPage() {
               <Th sortKey="customer" sort={sort} onSort={onSort}>Cliente</Th>
               <Th>Documento</Th>
               <Th>Vendedor</Th>
-              <Th>Loja</Th>
               <Th className="col-num" sortKey="total" sort={sort} onSort={onSort}>Total</Th>
               <Th sortKey="status" sort={sort} onSort={onSort}>Status</Th>
             </tr>
@@ -263,11 +262,10 @@ function VendasPage() {
               {...clickableRow(() => setOpenId(num(s.id)))}
             >
               <Td className="tabular">{String(s.number)}</Td>
-              <Td>{formatDateTime(String(s.sold_at))}</Td>
+              <Td className="tabular">{formatDateTime(String(s.sold_at))}</Td>
               <Td>{String(s.customer_name ?? "—")}</Td>
               <Td className="tabular">{s.document ? formatDoc(String(s.document)) : "—"}</Td>
               <Td>{String(s.seller_name ?? "—")}</Td>
-              <Td>{String(s.store_name ?? "—")}</Td>
               <Td className="tabular col-num">{formatBRL(num(s.total))}</Td>
               <Td>
                 <Badge variant={statusBadgeVariant(String(s.status))}>

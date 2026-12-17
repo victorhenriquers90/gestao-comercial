@@ -15,7 +15,7 @@ import { NativeCheckbox, Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmBar, PageHeader, PageSkeleton, QueryError } from "@/components/shared";
 import { pageTitle } from "@/lib/constants";
-import { can, ROLE_LABELS, ROLES } from "@/lib/permissions";
+import { can, ROLE_LABELS, ROLES, SEM_PERMISSAO } from "@/lib/permissions";
 import {
   closeStoreFn,
   getSettingsFn,
@@ -249,6 +249,21 @@ function ConfigPage() {
   */
   if (settings.error)
     return <QueryError error={settings.error} fallback="Erro ao carregar as configurações." />;
+
+  // Caixa e vendedor nao tem permissao para nenhuma aba. Sem esta saida, a URL
+  // direta caia no "tabPedida" e mostrava o formulario da empresa, editavel,
+  // para quem so levaria "Sem permissao" ao salvar.
+  if (papel && !CONFIG_TABS.some((t) => abaPermitida[t])) {
+    return (
+      <div>
+        <PageHeader
+          title="Configurações"
+          description="Empresa, lojas, equipe, ISS, impressão e auditoria."
+        />
+        <QueryError error={new Error(SEM_PERMISSAO)} fallback={SEM_PERMISSAO} />
+      </div>
+    );
+  }
 
   return (
     <div>

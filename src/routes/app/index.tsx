@@ -221,9 +221,11 @@ function DashboardPage() {
                 </div>
               ))
             )}
-            <Link to="/app/metas" className="text-xs text-primary hover:underline">
-              Gerenciar metas
-            </Link>
+            {tenant.data && can(tenant.data.role, "targets.read") ? (
+              <Link to="/app/metas" className="text-xs text-primary hover:underline">
+                Gerenciar metas
+              </Link>
+            ) : null}
           </CardContent>
         </Card>
 

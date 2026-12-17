@@ -349,11 +349,11 @@ export function Th<K extends string>({
   onSort?: (key: K) => void;
 }) {
   if (sortKey == null || onSort == null) {
-    return <th className={cn("ed-label px-4 py-3", className)}>{children}</th>;
+    return <th className={cn("ed-label px-3 py-3 @[80rem]/main:px-4", className)}>{children}</th>;
   }
   const active = sort?.key === sortKey;
   return (
-    <th className={cn("ed-label px-4 py-3", className)}>
+    <th className={cn("ed-label px-3 py-3 @[80rem]/main:px-4", className)}>
       <button
         type="button"
         // uppercase + tracking: um <button> nao herda text-transform nem
@@ -381,7 +381,7 @@ export function Th<K extends string>({
 }
 
 export function Td({ children, className }: { children?: ReactNode; className?: string }) {
-  return <td className={cn("px-4 py-3 align-middle", className)}>{children}</td>;
+  return <td className={cn("px-3 py-3 align-middle @[80rem]/main:px-4", className)}>{children}</td>;
 }
 
 export function QueryError({ error, fallback }: { error: unknown; fallback: string }) {

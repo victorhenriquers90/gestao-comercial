@@ -141,7 +141,7 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
           )}
         >
           {isPdvTablet ? null : (
-            <header className="app-header topbar no-print sticky top-0 z-20 h-16 border-b border-border px-6">
+            <header className="app-header topbar no-print sticky top-0 z-20 h-16 border-b border-border px-4 sm:px-6">
               <div className="topbar-start">
                 {isPdv ? null : (
                   <Button
@@ -154,8 +154,8 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
                     <Menu className="size-4" />
                   </Button>
                 )}
-                <BrandMark className={cn("size-7", !isPdv && "md:hidden")} />
-                {current ? <p className="ed-label truncate">{current.label}</p> : null}
+                <BrandMark className={cn("topbar-brand size-7", !isPdv && "md:hidden")} />
+                {current ? <p className="topbar-label ed-label truncate">{current.label}</p> : null}
               </div>
               {/* O PDV ja tem a propria busca de produto (maior, otimizada
                   pra leitor de codigo de barras) logo abaixo deste topbar --
@@ -277,10 +277,14 @@ function StorePicker({ tenant }: { tenant: Tenant }) {
       ? storeId
       : tenant.defaultStoreId;
 
+  // Sem o que escolher (loja fixa, ou empresa de uma loja so), o seletor
+  // vira so informacao -- no celular nao vale 40px da barra do topo.
+  const semEscolha = tenant.stores.length <= 1;
+
   if (restrito) {
     const nome = tenant.stores.find((s) => s.id === tenant.homeStoreId)?.name ?? "Loja";
     return (
-      <div className="store-picker flex w-48 items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+      <div className="store-picker store-picker--fixed flex w-48 items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
         <Store className="size-3.5 shrink-0" />
         <span className="truncate">{nome}</span>
       </div>
@@ -288,7 +292,9 @@ function StorePicker({ tenant }: { tenant: Tenant }) {
   }
 
   return (
-    <label className="store-picker relative flex w-48 items-center">
+    <label
+      className={cn("store-picker relative flex w-48 items-center", semEscolha && "store-picker--fixed")}
+    >
       <Store className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
       <Select
         className="h-10 w-full min-w-0 bg-muted pl-8 text-sm"
@@ -326,7 +332,7 @@ function UserMenu({ tenant }: { tenant: Tenant }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="h-10 gap-2 px-2">
+        <Button variant="ghost" className="topbar-user h-10 gap-2 px-2" aria-label={`Conta de ${name}`}>
           <span className="grid size-8 place-items-center rounded-full bg-primary/15 text-xs font-medium text-primary">
             {initials(name)}
           </span>
@@ -334,7 +340,7 @@ function UserMenu({ tenant }: { tenant: Tenant }) {
             <span className="block truncate font-medium text-foreground">{name}</span>
             <span className="text-muted-foreground">{ROLE_LABELS[tenant.role]}</span>
           </span>
-          <ChevronsUpDown className="size-3.5 text-muted-foreground" />
+          <ChevronsUpDown className="topbar-user-chevron size-3.5 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -508,7 +514,11 @@ function GlobalSearch() {
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 180)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.currentTarget.blur();
+          }}
           placeholder="Buscar produto, cliente ou venda…"
+          aria-label="Buscar produto, cliente ou venda"
           className="h-10 bg-muted pl-9 pr-14"
         />
         <Kbd className="topbar-kbd absolute top-1/2 right-2 -translate-y-1/2">{shortcutHint}</Kbd>
@@ -528,6 +538,9 @@ function GlobalSearch() {
                     search: id ? { id: Number(id) } : {},
                   } as never);
                   setOpen(false);
+                  // No celular a busca fica aberta enquanto tem foco; sem soltar
+                  // o foco ela continuaria cobrindo a barra depois de navegar.
+                  document.getElementById("global-search")?.blur();
                 }}
               >
                 <span className="text-sm">{h.title}</span>

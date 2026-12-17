@@ -672,6 +672,92 @@
   }
 
   /*
+    FAIXA DE KPIs SEM CARTAO ORFAO.
+
+    O `auto-fit` acima nao sabe quantos cartoes existem: com 4 KPIs (quase
+    toda tela) ele da 3+1 entre 44 e 59rem -- "Canceladas" sozinho na
+    segunda linha --, e com os 8 do Dashboard da 3+3+2. Aqui a contagem de
+    filhos (`:has(> :nth-child(N):last-child)` = "tem exatamente N")
+    escolhe as colunas pela largura do container `main`. Essa largura JA
+    DESCONTA o `page-pad` (o padding e do proprio `.content-pane`), entao
+    e a largura da faixa: os degraus 29/44/59/74/89rem sao onde o `auto-fit`
+    passaria a 2/3/4/5/6 colunas de 14rem (`--kpi-min`). Nos sheets/dialogs
+    (portal, fora do `main`) vale o `auto-fit` de sempre.
+
+    Contagem impar fecha a ultima linha esticando os cartoes que sobram
+    (span em grade de 6/12 colunas) em vez de deixar um buraco. Ordem do
+    arquivo = ordem dos degraus: cada degrau reescreve o anterior com a
+    MESMA especificidade, entao nao reordenar.
+  */
+  @container main (min-width: 29rem) {
+    .kpi-grid:is(
+      :has(> :nth-child(3):last-child),
+      :has(> :nth-child(4):last-child),
+      :has(> :nth-child(5):last-child),
+      :has(> :nth-child(6):last-child),
+      :has(> :nth-child(7):last-child),
+      :has(> :nth-child(8):last-child)
+    ) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .kpi-grid:is(
+      :has(> :nth-child(3):last-child),
+      :has(> :nth-child(5):last-child),
+      :has(> :nth-child(7):last-child)
+    ) > :last-child {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @container main (min-width: 44rem) {
+    .kpi-grid:is(:has(> :nth-child(3):last-child), :has(> :nth-child(6):last-child)) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .kpi-grid:has(> :nth-child(3):last-child) > :last-child {
+      grid-column: auto;
+    }
+    .kpi-grid:has(> :nth-child(5):last-child) {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .kpi-grid:has(> :nth-child(5):last-child) > * {
+      grid-column: span 2;
+    }
+    .kpi-grid:has(> :nth-child(5):last-child) > :nth-child(n + 4) {
+      grid-column: span 3;
+    }
+  }
+
+  @container main (min-width: 59rem) {
+    .kpi-grid:is(:has(> :nth-child(4):last-child), :has(> :nth-child(8):last-child)) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .kpi-grid:has(> :nth-child(7):last-child) {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+    .kpi-grid:has(> :nth-child(7):last-child) > * {
+      grid-column: span 3;
+    }
+    .kpi-grid:has(> :nth-child(7):last-child) > :nth-child(n + 5) {
+      grid-column: span 4;
+    }
+  }
+
+  @container main (min-width: 74rem) {
+    .kpi-grid:has(> :nth-child(5):last-child) {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .kpi-grid:has(> :nth-child(5):last-child) > :nth-child(n + 1) {
+      grid-column: auto;
+    }
+  }
+
+  @container main (min-width: 89rem) {
+    .kpi-grid:has(> :nth-child(6):last-child) {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+
+  /*
     KICKER. Rotulo pequeno e secundario: descricao do PageHeader, cabecalho
     de tabela, rotulo de campo. NAO e titulo -- ver `.ed-title` abaixo.
   */
@@ -955,6 +1041,20 @@
     min-width: 0;
     align-items: center;
     gap: 0.5rem;
+  }
+
+  /* Sem isto, num celular os botoes redondos (sino, tema) encolhiam de 40px
+     pra 16px -- o tamanho do icone -- porque flex-shrink:1 + min-width:auto
+     deixa o botao espremer ate o conteudo. A barra se ajusta tirando coisas
+     (ver os cortes `@container topbar` abaixo), nunca deformando botao. */
+  .topbar-end > *,
+  .topbar-start > * {
+    flex-shrink: 0;
+  }
+
+  .topbar-start > .topbar-label {
+    flex-shrink: 1;
+    min-width: 0;
   }
 
   .dash-stage {
@@ -1817,6 +1917,114 @@
     }
     .store-picker {
       width: 9rem;
+    }
+  }
+
+  /* Celular (medido em 390px: a barra pedia ~450px e a busca ficava com 0px de
+     largura, entao NAO dava pra buscar pelo celular; o menu do usuario estourava
+     a tela). Cortes pelo espaco REAL da barra, nao pela largura da janela, porque
+     no tablet o menu lateral tira 16rem do cabecalho. Ordem de sacrificio: busca
+     vira icone -> nome da pagina some -> loja vira icone -> logo some. */
+  @container topbar (max-width: 44rem) {
+    .topbar-user-chevron {
+      display: none;
+    }
+    .topbar-user {
+      width: 2.5rem;
+      /* !important: o botao traz `px-2` como utility, que vence esta camada. */
+      padding-inline: 0 !important;
+    }
+
+    /* Busca recolhida = botao-icone igual ao sino/tema. Ao focar (toque, Ctrl K
+       ou Tab) abre por cima da barra inteira. !important: o campo traz padding,
+       fundo e raio como utility, e a caixa traz w-full/max-w-xl/relative. */
+    .topbar-search:not(:focus-within) {
+      width: 2.5rem !important;
+      max-width: none !important;
+      justify-self: end;
+      /* Iguala o espaco ate o sino (12px da grade) ao dos outros botoes (8px). */
+      margin-inline-end: -0.25rem;
+    }
+    .topbar-search:not(:focus-within) input {
+      padding: 0 !important;
+      border-radius: 9999px !important;
+      background-color: transparent !important;
+      color: transparent !important;
+      caret-color: transparent;
+      cursor: pointer;
+    }
+    .topbar-search:not(:focus-within) input::placeholder {
+      color: transparent !important;
+    }
+    .topbar-search:not(:focus-within) input:hover {
+      background-color: var(--color-muted) !important;
+    }
+    .topbar-search:focus-within {
+      /* `auto` solta a caixa da coluna da grade: um filho absoluto de grid usa a
+         AREA dele como referencia, nao o cabecalho (media: 98px em vez de 358). */
+      grid-area: auto;
+      position: absolute !important;
+      inset-block-start: 0.75rem;
+      inset-inline: 1rem;
+      width: auto !important;
+      max-width: none !important;
+      z-index: 5;
+    }
+    .topbar-search:focus-within input {
+      padding-right: 0.75rem !important;
+    }
+  }
+
+  @container topbar (max-width: 32rem) {
+    .topbar-end {
+      gap: 0.25rem;
+    }
+    .topbar-search:not(:focus-within) {
+      margin-inline-end: -0.5rem;
+    }
+    .store-picker--fixed {
+      display: none !important;
+    }
+    /* Loja vira icone; o <select> nativo fica por cima, transparente, e e ele
+       que abre a lista (no celular, o seletor nativo do sistema). */
+    .store-picker {
+      width: 2.5rem !important;
+      height: 2.5rem;
+      justify-content: center;
+      border-radius: 9999px;
+    }
+    .store-picker svg {
+      left: 50% !important;
+      translate: -50% 0;
+    }
+    .store-picker select {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      /* !important: o Select traz padding (px-3, pl-8, pr-9) como utility, e
+         border-box nao deixa a largura ficar abaixo do padding (virava 70px). */
+      padding: 0 !important;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .store-picker:hover {
+      background-color: var(--color-muted);
+    }
+    .store-picker:has(select:focus-visible) {
+      box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-ring) 50%, transparent);
+    }
+  }
+
+  @container topbar (max-width: 26rem) {
+    .topbar-label {
+      display: none !important;
+    }
+  }
+
+  @container topbar (max-width: 21rem) {
+    .topbar-brand {
+      display: none !important;
     }
   }
 
