@@ -136,6 +136,11 @@ export const listCustomersFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "customers.read");
+    // "Total comprado" e "ultima compra" somam a loja inteira. Sem sales.store
+    // (caixa, pdv) nao saem, nem como ordenacao (a ordem revelaria o ranking).
+    // O saldo em aberto fica: o PDV avisa "debito" na hora de vender a prazo.
+    const veTotais = can(tenant.role, "sales.store");
+    const sortKey = !veTotais && data.order.sort === "total_bought" ? "name" : data.order.sort;
     return sql.transaction(async (sql) => {
       const params: unknown[] = [tenant.companyId];
       const raw = data.q?.trim() || "";
@@ -192,7 +197,7 @@ export const listCustomersFn = createServerFn({ method: "POST" })
       );
       const kpis = {
         customerCount: num(kpiRow?.customer_count ?? 0),
-        totalBought: num(kpiRow?.total_bought ?? 0),
+        totalBought: veTotais ? num(kpiRow?.total_bought ?? 0) : null,
         openBalance: num(kpiRow?.open_balance ?? 0),
         debtorCount: num(kpiRow?.debtor_count ?? 0),
       };
@@ -211,7 +216,7 @@ export const listCustomersFn = createServerFn({ method: "POST" })
          ${CUSTOMER_AGGREGATES}
         where c.company_id = $1 and c.deleted_at is null
           ${extra}
-        order by ${CUSTOMER_SORT_COLUMNS[data.order.sort]} ${data.order.dir}, c.id ${data.order.dir}
+        order by ${CUSTOMER_SORT_COLUMNS[sortKey]} ${data.order.dir}, c.id ${data.order.dir}
         limit $${limitAt} offset $${offsetAt}`,
         params,
       );
@@ -229,8 +234,8 @@ export const listCustomersFn = createServerFn({ method: "POST" })
         email: r.email == null ? null : String(r.email),
         city: r.city == null ? null : String(r.city),
         crm_stage: String(r.crm_stage ?? "novo"),
-        total_bought: num(r.total_bought),
-        last_purchase: r.last_purchase == null ? null : String(r.last_purchase),
+        total_bought: veTotais ? num(r.total_bought) : null,
+        last_purchase: !veTotais || r.last_purchase == null ? null : String(r.last_purchase),
         open_balance: num(r.open_balance),
         credit_limit: num(r.credit_limit),
         open_tasks: num(r.open_tasks),

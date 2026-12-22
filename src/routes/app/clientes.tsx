@@ -81,6 +81,8 @@ function ClientesPage() {
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
   const kpis = list.data?.kpis;
+  // O servidor manda total_bought nulo pra quem nao tem sales.store (caixa, pdv).
+  const veTotais = kpis?.totalBought != null;
   const paginaVazia = !list.isPlaceholderData && list.data != null && items.length === 0 && page > 0;
   const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
   // "Novo cliente" grava via saveCustomerFn, que exige customers.write --
@@ -116,7 +118,9 @@ function ClientesPage() {
       {kpis ? (
         <div className="mb-5 kpi-grid">
           <KpiCard label="Clientes" value={String(kpis.customerCount)} />
-          <KpiCard label="Total comprado" value={formatBRL(kpis.totalBought)} tone="success" />
+          {kpis.totalBought != null ? (
+            <KpiCard label="Total comprado" value={formatBRL(kpis.totalBought)} tone="success" />
+          ) : null}
           <KpiCard
             label="Em aberto"
             value={formatBRL(kpis.openBalance)}
@@ -197,7 +201,9 @@ function ClientesPage() {
               <Th>Documento</Th>
               <Th>Telefone</Th>
               <Th sortKey="stage" sort={sort} onSort={onSort}>CRM</Th>
-              <Th className="col-num" sortKey="total_bought" sort={sort} onSort={onSort}>Total comprado</Th>
+              {veTotais ? (
+                <Th className="col-num" sortKey="total_bought" sort={sort} onSort={onSort}>Total comprado</Th>
+              ) : null}
               <Th className="col-num" sortKey="open_balance" sort={sort} onSort={onSort}>Em aberto</Th>
             </tr>
           }
@@ -216,7 +222,7 @@ function ClientesPage() {
                   {CRM_STAGE_LABELS[c.crm_stage as CrmStage] ?? c.crm_stage}
                 </Badge>
               </Td>
-              <Td className="tabular col-num">{formatBRL(c.total_bought)}</Td>
+              {c.total_bought != null ? <Td className="tabular col-num">{formatBRL(c.total_bought)}</Td> : null}
               <Td className="tabular col-num">{formatBRL(c.open_balance)}</Td>
             </tr>
           ))}
