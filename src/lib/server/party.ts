@@ -355,10 +355,14 @@ export const getCustomerFn = createServerFn({ method: "POST" })
       const podeVerVendas = can(tenant.role, "sales.read");
       const podeVerFinanceiro = can(tenant.role, "finance.read");
       const podeVerCrm = can(tenant.role, "crm.write");
+      // Sem sales.store (caixa) o historico do cliente mostra so as vendas
+      // que ele mesmo registrou -- lista, mix de produtos e totais.
+      const soPropriasVendas = can(tenant.role, "sales.store") ? null : tenant.userId;
       const sales = podeVerVendas
         ? await sql<Row>`
       select id, number, total, sold_at, status from sales
       where customer_id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
+        and (${soPropriasVendas}::text is null or user_id = ${soPropriasVendas})
       order by sold_at desc limit 50
     `
         : [];
@@ -380,6 +384,7 @@ export const getCustomerFn = createServerFn({ method: "POST" })
       -- parar de contar venda excluida igual as outras telas ja fazem.
       where s.customer_id = ${data.id} and s.company_id = ${tenant.companyId}
         and s.status in ('finalizada','devolvida_parcial') and s.deleted_at is null
+        and (${soPropriasVendas}::text is null or s.user_id = ${soPropriasVendas})
       group by si.description
       order by total desc
       limit 20
@@ -416,6 +421,7 @@ export const getCustomerFn = createServerFn({ method: "POST" })
       ) ret on true
       where customer_id = ${data.id} and company_id = ${tenant.companyId}
         and status in ('finalizada','devolvida_parcial') and deleted_at is null
+        and (${soPropriasVendas}::text is null or user_id = ${soPropriasVendas})
     `
         : [];
       return dump({

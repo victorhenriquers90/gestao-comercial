@@ -97,10 +97,13 @@ export const globalSearchFn = createServerFn({ method: "POST" })
         )
       limit 4
     `;
+    // Sem sales.store (caixa) so acha venda que ele mesmo registrou.
+    const soPropriasVendas = can(tenant.role, "sales.store") ? null : tenant.userId;
     const sales = !podeVendas ? [] : await sql<{ id: number; number: number; total: string | number }>`
       select id, number, total from sales
       where company_id = ${tenant.companyId} and deleted_at is null
         and (cast(number as text) = ${q} or cast(id as text) = ${q})
+        and (${soPropriasVendas}::text is null or user_id = ${soPropriasVendas})
       limit 4
     `;
     const purchases = !podeCompras ? [] : await sql<{ id: number; number: number; total: string | number }>`

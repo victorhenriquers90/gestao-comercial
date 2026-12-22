@@ -81,6 +81,27 @@ describe("fronteira de leitura por papel", () => {
     assert.deepEqual(loja, ["admin", "gerente", "vendedor", "estoque", "financeiro"]);
   });
 
+  /**
+   * Mesma ideia do dashboard: o caixa le vendas, mas so as proprias. listSalesFn,
+   * getSaleFn, a busca global e o painel do cliente filtram por sales.user_id
+   * quando o papel NAO tem sales.store -- dar essa permissao ao caixa reabre a
+   * loja inteira para ele.
+   */
+  it("caixa le vendas mas so as proprias", () => {
+    assert.equal(can("caixa", "sales.read"), true);
+    assert.equal(can("caixa", "sales.store"), false);
+    assert.equal(can("pdv", "sales.store"), false);
+  });
+
+  it("sales.store anda junto com sales.read nos demais papeis", () => {
+    const papeis: Role[] = ["admin", "gerente", "vendedor", "caixa", "pdv", "estoque", "financeiro"];
+    for (const papel of papeis) {
+      if (can(papel, "sales.store")) assert.equal(can(papel, "sales.read"), true, papel);
+    }
+    const loja = papeis.filter((r) => can(r, "sales.store"));
+    assert.deepEqual(loja, ["admin", "gerente", "vendedor", "financeiro"]);
+  });
+
   it("vendedor nao mexe em produto", () => {
     assert.equal(can("vendedor", "products.write"), false);
   });

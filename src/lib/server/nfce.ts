@@ -382,6 +382,16 @@ export const refreshNfceStatusFn = createServerFn({ method: "POST" })
     if (!can(tenant.role, "sales.read") && !can(tenant.role, "pdv.sell")) {
       throw new Error(SEM_PERMISSAO);
     }
+    // Sem sales.store (caixa, operador de PDV) so a venda que ele mesmo
+    // registrou -- mesmo recorte da lista de Vendas.
+    if (!can(tenant.role, "sales.store")) {
+      const [propria] = await sql<{ id: number }>`
+        select id from sales
+         where id = ${data.saleId} and company_id = ${tenant.companyId}
+           and user_id = ${tenant.userId}
+      `;
+      if (!propria) throw new Error("Venda não encontrada.");
+    }
     return atualizarStatusNfce(sql, tenant, data.saleId);
   });
 

@@ -1013,6 +1013,9 @@ export const listSalesFn = createServerFn({ method: "POST" })
     // hoje, mas o payload vai pro cliente do mesmo jeito -- mascarado logo
     // abaixo, mesmo corte do item 198 (Produtos) e de getSaleFn.
     const canSeeCost = can(tenant.role, "purchases.read");
+    // Sem sales.store (caixa) so entram as vendas registradas por quem pede.
+    // null desarma a clausula nos dois SELECTs abaixo.
+    const onlyUserId = can(tenant.role, "sales.store") ? null : tenant.userId;
     // Antes: `limit 200` fixo e sem total -- a partir da 201a venda o historico
     // simplesmente nao mostrava as mais antigas (a nao ser que alguem filtrasse
     // por data), sem nenhum aviso de que havia mais.
@@ -1040,6 +1043,7 @@ export const listSalesFn = createServerFn({ method: "POST" })
           and ($7::text is null or cast(s.number as text) = $7 or lower(c.name) like $8
                or to_tsvector('simple', coalesce(c.name,'')) @@ to_tsquery('simple', $9)
                or c.name ilike ('%' || $7 || '%'))
+          and ($12::text is null or s.user_id = $12)
         -- Numero digitado exato vem primeiro, sempre: a devolucao localiza a
         -- venda por numero e so aceita o match exato, entao ele nao pode
         -- ficar atras de vendas de clientes cujo nome casa com o mesmo
@@ -1062,6 +1066,7 @@ export const listSalesFn = createServerFn({ method: "POST" })
         data.q?.trim() ? ftsPrefix(data.q) : "__none__:*",
         data.page.limit,
         data.page.offset,
+        onlyUserId,
       ],
     );
     const total = rows.length ? num(rows[0]!.row_count) : 0;
@@ -1096,7 +1101,8 @@ export const listSalesFn = createServerFn({ method: "POST" })
           and ($5::date is null or s.sold_at < ($5::date + interval '1 day'))
           and ($6::text is null or cast(s.number as text) = $6 or lower(c.name) like $7
                or to_tsvector('simple', coalesce(c.name,'')) @@ to_tsquery('simple', $8)
-               or c.name ilike ('%' || $6 || '%'))`,
+               or c.name ilike ('%' || $6 || '%'))
+          and ($9::text is null or s.user_id = $9)`,
       [
         tenant.companyId,
         data.storeId ?? null,
@@ -1106,6 +1112,7 @@ export const listSalesFn = createServerFn({ method: "POST" })
         data.q?.trim() || null,
         data.q?.trim() ? prefixLike(data.q) : null,
         data.q?.trim() ? ftsPrefix(data.q) : "__none__:*",
+        onlyUserId,
       ],
     );
     const salesCount = num(kpiRow?.sales_count ?? 0);
@@ -1136,8 +1143,13 @@ export const getSaleFn = createServerFn({ method: "POST" })
       [data.id, tenant.companyId],
     );
     if (!sale) throw new Error("Venda não encontrada.");
+    // Caixa (sem sales.store) so abre venda que ele mesmo registrou. Mesma
+    // mensagem de "nao existe": nao confirma que o numero pertence a outro.
+    if (!can(tenant.role, "sales.store") && sale.user_id !== tenant.userId) {
+      throw new Error("Venda não encontrada.");
+    }
     // Mesmo corte de listSellersFn/retentionGuideFn/listCommissionsFn: quem
-    // so tem sales.read (vendedor, caixa, financeiro) pode abrir QUALQUER
+    // so tem sales.read (vendedor, financeiro) pode abrir QUALQUER
     // venda da empresa, nao so a propria -- e o detalhamento de IRRF/ISS/
     // liquido e o mesmo dado de folha que essas correcoes ja escondem. O
     // valor bruto da comissao (amount/percent) continua visivel: e a mesma

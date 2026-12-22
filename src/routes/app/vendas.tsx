@@ -184,7 +184,14 @@ function VendasPage() {
 
   return (
     <div>
-      <PageHeader title="Vendas" description="Histórico, comprovante e cancelamento." />
+      <PageHeader
+        title="Vendas"
+        description={
+          tenant.data && !can(tenant.data.role, "sales.store")
+            ? "Histórico e comprovante das vendas que você registrou."
+            : "Histórico, comprovante e cancelamento."
+        }
+      />
       {kpis ? (
         <div className="mb-5 kpi-grid">
           <KpiCard label="Faturamento do período" value={formatBRL(kpis.revenue)} tone="success" />

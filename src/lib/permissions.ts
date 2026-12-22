@@ -43,6 +43,12 @@ export type Perm =
   | "pdv.price_override"
   | "pdv.cancel"
   | "sales.read"
+  /**
+   * Ver as vendas da LOJA inteira (lista, detalhe, busca, painel do cliente).
+   * Quem tem so sales.read -- o caixa -- enxerga apenas as vendas que ele
+   * mesmo registrou (sales.user_id), em qualquer data.
+   */
+  | "sales.store"
   | "sales.write"
   | "products.read"
   | "products.write"
@@ -98,6 +104,7 @@ const ALL: Perm[] = [
   "pdv.price_override",
   "pdv.cancel",
   "sales.read",
+  "sales.store",
   "sales.write",
   "products.read",
   "products.write",
@@ -138,6 +145,7 @@ const ROLE_PERMS: Record<Role, Perm[]> = {
     "pdv.sell",
     "pdv.discount",
     "sales.read",
+    "sales.store",
     "products.read",
     "customers.read",
     "customers.write",
@@ -180,6 +188,7 @@ const ROLE_PERMS: Record<Role, Perm[]> = {
     "dashboard.read",
     "dashboard.store",
     "sales.read",
+    "sales.store",
     "finance.read",
     "finance.write",
     "cash.read",
