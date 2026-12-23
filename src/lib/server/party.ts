@@ -1165,9 +1165,9 @@ export const listSellersFn = createServerFn({ method: "GET" })
       order by sl.name
     `;
     /*
-      "vendedor" (e "caixa") tem sellers.read so pra ver o ranking de
-      faturamento/comissao dos colegas -- mesmo dado que o Dashboard ja
-      mostra pra qualquer um com dashboard.store. Mas so quem tambem tem
+      "vendedor" (unico papel com sellers.read sem sellers.write) ve o
+      ranking de faturamento/comissao dos colegas -- mesmo dado que o
+      Dashboard ja mostra pra qualquer um com dashboard.store. Mas so quem tambem tem
       sellers.write (admin/gerente) edita cadastro de vendedor, e so esse
       cadastro tem CPF e salario. Sem este corte, QUALQUER vendedor
       convidado via inviteMemberFn via essa tela via CPF e salario mensal

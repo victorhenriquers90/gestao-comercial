@@ -598,17 +598,18 @@ export const searchPosFn = createServerFn({ method: "POST" })
       throw new Error(SEM_PERMISSAO);
     }
     /*
-      O custo so vai pra quem ja pode ve-lo em outro lugar do sistema (a tela
-      de Produtos mostra custo e margem sob products.read).
+      O custo so vai pra quem ja pode ve-lo em outro lugar do sistema: a tela
+      de Produtos (listProductsFn/getProductFn) so mostra custo e margem pra
+      quem tem purchases.read. Com products.read, "vendedor" e "caixa" leriam
+      aqui o custo de cada item que a tela de Produtos esconde deles.
 
-      Isto importa pelo papel "Operador de PDV", que NAO tem products.read: e
-      o papel de quem fica no balcao, muitas vezes contratado, e o PDV
-      recebia a margem de cada produto sem usar pra nada -- o checkout calcula
-      o custo da venda no servidor, com consulta propria. A tela de Compras
-      usa este campo pra preencher o custo do pedido, e todo papel que chega
-      la tem products.read, entao continua funcionando.
+      O PDV recebia a margem de cada produto sem usar pra nada -- o checkout
+      calcula o custo da venda no servidor, com consulta propria. A tela de
+      Compras usa este campo pra preencher o custo do pedido e a contagem de
+      estoque pra valorar a divergencia; os dois exigem papeis que tem
+      purchases.read (admin, gerente, estoque), entao continuam funcionando.
     */
-    const podeVerCusto = can(tenant.role, "products.read");
+    const podeVerCusto = can(tenant.role, "purchases.read");
     const q = data.q.trim();
     if (!q) return [];
     const rows = await sql.query<Row>(

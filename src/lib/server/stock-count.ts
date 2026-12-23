@@ -89,7 +89,7 @@ export const getStockCountFn = createServerFn({ method: "POST" })
 
     // Custo so pra quem ja pode ve-lo em outro lugar (mesma regra do
     // searchPosFn): o valor da divergencia e informacao de margem.
-    const podeVerCusto = can(tenant.role, "products.read");
+    const podeVerCusto = can(tenant.role, "purchases.read");
     const items = await sql.query<Row>(
       `select i.id, i.variant_id, i.expected, i.counted, i.counted_at,
               p.name, v.color, v.size, coalesce(v.sku, p.sku) as sku,

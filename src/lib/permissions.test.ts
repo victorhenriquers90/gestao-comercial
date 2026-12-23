@@ -102,6 +102,36 @@ describe("fronteira de leitura por papel", () => {
     assert.deepEqual(loja, ["admin", "gerente", "vendedor", "financeiro"]);
   });
 
+  /**
+   * Custo e margem so vao pra quem tem purchases.read: listProductsFn,
+   * getProductFn, searchPosFn e a contagem de inventario usam ela como
+   * porteira. Vendedor e caixa leem produto (products.read) para vender, mas
+   * nao podem ver quanto a loja pagou -- se ganharem purchases.read, o custo
+   * volta a sair na busca do PDV.
+   */
+  it("vendedor e caixa leem produto mas nao o custo", () => {
+    for (const papel of ["vendedor", "caixa"] as Role[]) {
+      assert.equal(can(papel, "products.read"), true, papel);
+      assert.equal(can(papel, "purchases.read"), false, papel);
+    }
+    const papeis: Role[] = ["admin", "gerente", "vendedor", "caixa", "pdv", "estoque", "financeiro"];
+    const comCusto = papeis.filter((r) => can(r, "purchases.read"));
+    assert.deepEqual(comCusto, ["admin", "gerente", "estoque"]);
+  });
+
+  /**
+   * listStockFn e a contagem de inventario devolvem custo e valor de estoque
+   * sem filtro proprio: a porteira deles e stock.read. Por isso quem le
+   * estoque precisa ter purchases.read -- dar stock.read a um papel sem ela
+   * (o caixa, por exemplo) abre o custo por esse caminho.
+   */
+  it("stock.read anda junto com purchases.read", () => {
+    const papeis: Role[] = ["admin", "gerente", "vendedor", "caixa", "pdv", "estoque", "financeiro"];
+    for (const papel of papeis) {
+      if (can(papel, "stock.read")) assert.equal(can(papel, "purchases.read"), true, papel);
+    }
+  });
+
   it("vendedor nao mexe em produto", () => {
     assert.equal(can("vendedor", "products.write"), false);
   });

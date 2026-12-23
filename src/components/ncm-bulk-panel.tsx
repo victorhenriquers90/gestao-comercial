@@ -67,8 +67,9 @@ export function NcmBulkPanel() {
           informa — o sistema não sugere nenhum.
         </p>
         <p className="mt-1">
-          Um NCM por categoria só vale se as peças forem do mesmo tipo fiscal. Bolsa e cinto, por
-          exemplo, não são: abra a categoria e desmarque o que não se encaixa.
+          {podeAplicarNcm
+            ? "Um NCM por categoria só vale se as peças forem do mesmo tipo fiscal. Bolsa e cinto, por exemplo, não são: abra a categoria e desmarque o que não se encaixa."
+            : "Quem gerencia os produtos aplica o código. Aqui você vê quais peças ainda estão sem classificação."}
         </p>
       </div>
 
@@ -90,22 +91,26 @@ export function NcmBulkPanel() {
                   {g.pendentes.length} sem NCM de {g.total} produto(s)
                 </p>
               </div>
-              <Badge variant={selecionados.length === g.pendentes.length ? "warning" : "muted"}>
-                {selecionados.length} selecionado(s)
-              </Badge>
+              {podeAplicarNcm ? (
+                <Badge variant={selecionados.length === g.pendentes.length ? "warning" : "muted"}>
+                  {selecionados.length} selecionado(s)
+                </Badge>
+              ) : null}
             </div>
 
             <div className="mt-block flex flex-wrap items-end gap-3">
-              <label className="grid gap-1.5">
-                <span className="ed-label">NCM para estas peças</span>
-                <Input
-                  className="w-44"
-                  inputMode="numeric"
-                  placeholder="6109.10.00"
-                  value={texto}
-                  onChange={(e) => setNcmPorCat({ ...ncmPorCat, [chave]: e.target.value })}
-                />
-              </label>
+              {podeAplicarNcm ? (
+                <label className="grid gap-1.5">
+                  <span className="ed-label">NCM para estas peças</span>
+                  <Input
+                    className="w-44"
+                    inputMode="numeric"
+                    placeholder="6109.10.00"
+                    value={texto}
+                    onChange={(e) => setNcmPorCat({ ...ncmPorCat, [chave]: e.target.value })}
+                  />
+                </label>
+              ) : null}
               {podeAplicarNcm ? (
                 <Button
                   disabled={ocupado != null || !texto.trim() || selecionados.length === 0}
@@ -143,12 +148,14 @@ export function NcmBulkPanel() {
                 {g.pendentes.map((p) => (
                   <li key={p.id}>
                     <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        checked={!fora[p.id]}
-                        onChange={(e) => setFora({ ...fora, [p.id]: !e.target.checked })}
-                      />
+                      {podeAplicarNcm ? (
+                        <input
+                          type="checkbox"
+                          className="size-4"
+                          checked={!fora[p.id]}
+                          onChange={(e) => setFora({ ...fora, [p.id]: !e.target.checked })}
+                        />
+                      ) : null}
                       <span>{p.name}</span>
                       {p.sku ? (
                         <span className="text-xs text-muted-foreground">{p.sku}</span>
