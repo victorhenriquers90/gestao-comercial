@@ -23,7 +23,7 @@ import { parsePaging, parseSort } from "@/lib/paging";
 import { bestPromo, effectivePrice, parsePromoInput, type Promo } from "@/lib/promo";
 import { cancelWindow, pendenciaForReturn, pendenciaText } from "@/lib/nfce-cancel";
 import { marcarPendenciaFiscal, nfceAutomatica } from "./nfce";
-import { netItemTotals, returnAmount } from "@/lib/return-value";
+import { cashRefundPart, netItemTotals, returnAmount } from "@/lib/return-value";
 import { formatBRL } from "@/lib/format";
 import { num } from "@/lib/utils";
 import { ftsPrefix, prefixLike } from "@/lib/search";
@@ -156,6 +156,53 @@ export async function dinheiroAindaNaVenda(
      where sale_id = ${saleId} and company_id = ${companyId} and type in ('devolucao', 'cancelamento')
   `;
   return Number(Math.max(0, num(pago?.v) - num(devolvido?.v)).toFixed(2));
+}
+
+/** Titulos da venda com valor a receber, da parcela que vence primeiro pra ultima. */
+function titulosAbertos(sql: Sql, companyId: number, saleId: number) {
+  return sql<{
+    id: number;
+    amount: string | number;
+    received_amount: string | number;
+    due_date: string;
+  }>`
+    select id, amount, received_amount, due_date from accounts_receivable
+     where sale_id = ${saleId} and company_id = ${companyId}
+       and status in ('pendente','parcial','vencido')
+     order by due_date asc, id asc
+  `;
+}
+const faltaReceber = (titulos: Awaited<ReturnType<typeof titulosAbertos>>): number =>
+  titulos.reduce((a, t) => a + Math.max(0, num(t.amount) - num(t.received_amount)), 0);
+
+/**
+ * Caixa aberto da loja, de onde sai o dinheiro de um cancelamento ou
+ * devolucao.
+ *
+ * Sem caixa aberto a saida nao tinha onde ser lancada e era omitida: o
+ * dinheiro deixava a gaveta sem registro, e a conferencia acusava falta de
+ * quem abrisse o proximo. Agora recusa, como toda saida em especie do
+ * Financeiro. Sem dinheiro a devolver (PIX, cartao, divida abatida) o caixa
+ * fechado nao impede nada.
+ *
+ * `for share`: o fechamento toma `for update` nesta linha e nao passa no meio.
+ */
+async function caixaDoEstorno(
+  sql: Sql,
+  o: { companyId: number; storeId: number; valor: number; acao: string },
+): Promise<number | null> {
+  const [reg] = await sql<{ id: number }>`
+    select id from cash_registers
+     where store_id = ${o.storeId} and company_id = ${o.companyId} and status = 'open'
+     limit 1
+     for share
+  `;
+  if (!reg && o.valor > 0.009) {
+    throw new Error(
+      `Abra o caixa desta loja para ${o.acao}: é preciso tirar ${formatBRL(o.valor)} em dinheiro da gaveta.`,
+    );
+  }
+  return reg?.id ?? null;
 }
 
 export type CheckoutResult = {
@@ -1240,6 +1287,28 @@ export const getSaleFn = createServerFn({ method: "POST" })
       items.map((i) => ({ id: num(i.id), total: num(i.total) })),
       num(sale.discount),
     );
+    /*
+      O que cancelar ou devolver esta venda tira da gaveta, pra tela avisar do
+      caixa fechado ANTES de a pessoa escrever o motivo. `null` = nada a tirar,
+      ou papel que nao faz nenhum dos dois. Quem barra e o caixaDoEstorno.
+    */
+    const estorna = can(tenant.role, "pdv.cancel") || can(tenant.role, "returns.write");
+    const cashRefund =
+      estorna && payments.some((p) => p.method === "dinheiro")
+        ? await sql.transaction(async (tx) => {
+            const inSale = await dinheiroAindaNaVenda(tx, tenant.companyId, num(sale.id));
+            const openReceivable = faltaReceber(
+              await titulosAbertos(tx, tenant.companyId, num(sale.id)),
+            );
+            const [aberto] = await tx`
+              select 1 from cash_registers
+               where store_id = ${num(sale.store_id)} and company_id = ${tenant.companyId}
+                 and status = 'open'
+               limit 1
+            `;
+            return { inSale, openReceivable, registerOpen: aberto != null };
+          })
+        : null;
     const [comm] = await sql.query<Row>(
       `select c.amount, c.percent, c.status, c.note, c.breakdown, cr.name as rule_name,
               c.net_amount, c.tax_inss, c.tax_irrf, c.tax_iss, c.tax_other, c.tax_breakdown
@@ -1266,6 +1335,7 @@ export const getSaleFn = createServerFn({ method: "POST" })
         returned_amount: retAmount[num(i.id)] ?? 0,
       })),
       payments,
+      cashRefund,
       commission: comm
         ? {
             amount: num(comm.amount),
@@ -1371,23 +1441,23 @@ export const cancelSaleFn = createServerFn({ method: "POST" })
         update commissions set status = 'cancelado'
          where sale_id = ${sale.id} and company_id = ${tenant.companyId} and status = 'pendente'
       `;
-      const [reg] = await tx<{ id: number }>`
-        select id from cash_registers
-         where store_id = ${sale.store_id} and company_id = ${tenant.companyId} and status = 'open'
-         limit 1
-         for share
-      `;
-      if (reg) {
-        /*
-          O dinheiro da venda volta pro cliente -- sai da gaveta. Antes o
-          lancamento ia com valor 0: o esperado do fechamento continuava
-          contando a venda cancelada, e a diferenca aparecia como FALTA do
-          operador. Desconta o que ja voltou em devolucao parcial.
-        */
-        const estorno = await dinheiroAindaNaVenda(tx, tenant.companyId, sale.id);
+      /*
+        O dinheiro da venda volta pro cliente -- sai da gaveta. Antes o
+        lancamento ia com valor 0: o esperado do fechamento continuava
+        contando a venda cancelada, e a diferenca aparecia como FALTA do
+        operador. Desconta o que ja voltou em devolucao parcial.
+      */
+      const estorno = await dinheiroAindaNaVenda(tx, tenant.companyId, sale.id);
+      const caixaId = await caixaDoEstorno(tx, {
+        companyId: tenant.companyId,
+        storeId: sale.store_id,
+        valor: estorno,
+        acao: "cancelar esta venda",
+      });
+      if (caixaId != null) {
         await tx`
           insert into cash_movements (company_id, store_id, register_id, user_id, type, method, amount, description, sale_id)
-          values (${tenant.companyId}, ${sale.store_id}, ${reg.id}, ${tenant.userId}, 'cancelamento',
+          values (${tenant.companyId}, ${sale.store_id}, ${caixaId}, ${tenant.userId}, 'cancelamento',
                   ${estorno > 0.009 ? "dinheiro" : null}, ${estorno}, ${"Cancelamento venda nº " + sale.number}, ${sale.id})
         `;
       }
@@ -1675,17 +1745,7 @@ export const createReturnFn = createServerFn({ method: "POST" })
         valor devolvido acabar: conserva o valor inteiro (nenhum centavo
         perdido nem duplicado) e da alivio imediato na proxima cobranca.
       */
-      const arsAbertas = await sql<{
-        id: number;
-        amount: string | number;
-        received_amount: string | number;
-        due_date: string;
-      }>`
-        select id, amount, received_amount, due_date from accounts_receivable
-         where sale_id = ${sale.id} and company_id = ${tenant.companyId}
-           and status in ('pendente','parcial','vencido')
-         order by due_date asc, id asc
-      `;
+      const arsAbertas = await titulosAbertos(sql, tenant.companyId, sale.id);
       let restanteDevolucao = total;
       for (const parcela of arsAbertas) {
         if (restanteDevolucao <= 0.009) break;
@@ -1733,34 +1793,32 @@ export const createReturnFn = createServerFn({ method: "POST" })
       }
 
       /*
-        `restanteDevolucao`, nao `total`: o mesmo valor devolvido nao pode
-        sair da loja duas vezes. Antes, o abatimento em cascata (acima)
+        O que sobra do abatimento, nao `total`: o mesmo valor devolvido nao
+        pode sair da loja duas vezes. Antes, o abatimento em cascata (acima)
         perdoava ate `total` em parcelas de crediario/cartao, e o reembolso
         em dinheiro TAMBEM usava `total` inteiro, sem descontar o que ja
         tinha sido perdoado -- uma venda de R$150 (R$100 dinheiro + R$50 em
         2x no crediario) com devolucao do item de R$50 perdoava as duas
         parcelas E devolvia R$50 em especie, entregando R$100 de valor por
-        uma devolucao de R$50. `restanteDevolucao` e o que sobrou do valor
-        devolvido depois de abater as parcelas -- zero aqui significa que o
-        crediario/cartao ja cobriu tudo, e nao deve sair mais nada da gaveta.
+        uma devolucao de R$50. Zero aqui significa que o crediario/cartao ja
+        cobriu tudo, e nao deve sair mais nada da gaveta.
       */
-      const cashRefund = Math.min(
-        await dinheiroAindaNaVenda(sql, tenant.companyId, sale.id),
-        restanteDevolucao,
-      );
+      const cashRefund = cashRefundPart({
+        total,
+        openReceivable: faltaReceber(arsAbertas),
+        cashInSale: await dinheiroAindaNaVenda(sql, tenant.companyId, sale.id),
+      });
       if (cashRefund > 0.009) {
-        const [reg] = await sql<{ id: number }>`
-          select id from cash_registers
-           where store_id = ${sale.store_id} and company_id = ${tenant.companyId} and status = 'open'
-           limit 1
-           for share
+        const caixaId = await caixaDoEstorno(sql, {
+          companyId: tenant.companyId,
+          storeId: sale.store_id,
+          valor: cashRefund,
+          acao: "registrar esta devolução",
+        });
+        await sql`
+          insert into cash_movements (company_id, store_id, register_id, user_id, type, method, amount, description, sale_id)
+          values (${tenant.companyId}, ${sale.store_id}, ${caixaId}, ${tenant.userId}, 'devolucao', 'dinheiro', ${cashRefund}, ${"Devolução venda nº " + sale.number}, ${sale.id})
         `;
-        if (reg) {
-          await sql`
-            insert into cash_movements (company_id, store_id, register_id, user_id, type, method, amount, description, sale_id)
-            values (${tenant.companyId}, ${sale.store_id}, ${reg.id}, ${tenant.userId}, 'devolucao', 'dinheiro', ${cashRefund}, ${"Devolução venda nº " + sale.number}, ${sale.id})
-          `;
-        }
       }
 
       await sql`

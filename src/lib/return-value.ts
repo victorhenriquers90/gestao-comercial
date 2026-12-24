@@ -43,3 +43,19 @@ export function returnAmount(i: {
   const ate = Math.min(1, (i.returnedQty + i.quantity) / i.soldQty);
   return Math.max(0, r2(r2(i.net * ate) - i.returnedAmount));
 }
+
+/**
+ * Quanto de uma devolucao sai em ESPECIE da gaveta.
+ *
+ * O valor devolvido abate primeiro o que ainda falta receber da venda
+ * (crediario, cartao); so o que sobra volta em dinheiro, e nunca mais do que a
+ * venda ainda tem em dinheiro. Servidor e tela usam esta conta: e ela que
+ * decide se a devolucao precisa do caixa aberto.
+ */
+export function cashRefundPart(i: {
+  total: number;
+  openReceivable: number;
+  cashInSale: number;
+}): number {
+  return r2(Math.min(i.cashInSale, Math.max(0, i.total - i.openReceivable)));
+}

@@ -10779,7 +10779,8 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      gravado (sem backfill).
 
      **Em aberto, depende de decisão do dono**:
-     - Cancelar/devolver em dinheiro com o caixa fechado não registra a saída.
+     - ~~Cancelar/devolver em dinheiro com o caixa fechado não registra a
+       saída.~~ **Decidido e bloqueado no item 220.**
      - Comissão já paga não é estornada em cancelamento/devolução.
      - Vendedor pode aumentar o limite de crédito do cliente
        (`customers.write`), o que contorna o bloqueio do crediário.
@@ -10840,6 +10841,36 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      **Ambiente**: com `DATABASE_URL` definida na máquina, `npm run dev` usa o
      Postgres de verdade, não o PGlite. Reiniciar o servidor não aplica
      migration nesse caso: é `npm run db:migrate`.
+
+220. **Cancelar ou devolver em dinheiro exige o caixa da loja aberto
+     (2026-12-24, decisão do dono).** Com o caixa fechado, a saída não tinha
+     onde ser lançada e era omitida em silêncio: o dinheiro deixava a gaveta e
+     a conferência seguinte acusava falta de quem abriu o caixa depois.
+
+     **Servidor** (`commerce.ts`): `caixaDoEstorno` trava o caixa aberto
+     (`for share`) e recusa se houver dinheiro a tirar. É a mesma regra que o
+     Financeiro já seguia. A transação inteira volta: nem estoque, nem status,
+     nem devolução pela metade.
+
+     **Só barra o que sai da gaveta.** PIX, cartão e a parte da devolução que
+     abate crediário ou cartão a receber passam com o caixa fechado.
+     `cashRefundPart` (`return-value.ts`) faz essa conta para o servidor e para
+     a tela. Não duplique a fórmula.
+
+     **Tela**: `getSaleFn` devolve `cashRefund` (`null` = nada a tirar, ou papel
+     que não cancela nem devolve). Com o caixa fechado, `CashClosedNotice` entra
+     no lugar do formulário em Vendas e Devoluções e leva ao caixa da loja da
+     venda, que pode não ser a escolhida no topo. O detalhe da venda usa
+     `staleTime: 0`: com o cache padrão, quem ia abrir o caixa e voltava ainda
+     lia "fechado".
+
+     De passagem, o diálogo de Devoluções começa limpo: a venda, o tipo e o
+     motivo da devolução anterior reapareciam na seguinte.
+
+     **Fora da regra, de propósito**: parcela de crediário já recebida em
+     dinheiro se desfaz pelo estorno no Financeiro, que já exige caixa aberto.
+     Comissão paga com o caixa fechado continua sem lançar saída
+     (`settleSellerBatch`).
 
 ## Como a próxima IA deve trabalhar
 

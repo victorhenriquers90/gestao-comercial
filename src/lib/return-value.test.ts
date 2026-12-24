@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { netItemTotals, returnAmount } from "./return-value.ts";
+import { cashRefundPart, netItemTotals, returnAmount } from "./return-value.ts";
 
 describe("valor da devolucao", () => {
   it("reparte o desconto do cabecalho: 2x50 vendidos por 80 devolvem 40 cada", () => {
@@ -62,4 +62,18 @@ describe("valor da devolucao", () => {
       0,
     );
   });
+});
+
+describe("parte da devolucao que sai em dinheiro", () => {
+  const casos: [string, Parameters<typeof cashRefundPart>[0], number][] = [
+    ["venda toda em dinheiro", { total: 40, openReceivable: 0, cashInSale: 100 }, 40],
+    ["PIX ou cartao: nada sai da gaveta", { total: 40, openReceivable: 0, cashInSale: 0 }, 0],
+    ["a divida cobre tudo", { total: 50, openReceivable: 50, cashInSale: 100 }, 0],
+    ["a divida cobre uma parte", { total: 70, openReceivable: 50, cashInSale: 100 }, 20],
+    ["nunca mais do que a venda recebeu", { total: 90, openReceivable: 0, cashInSale: 30 }, 30],
+    ["fecha no centavo", { total: 0.3, openReceivable: 0.1, cashInSale: 5 }, 0.2],
+  ];
+  for (const [nome, entrada, esperado] of casos) {
+    it(nome, () => assert.equal(cashRefundPart(entrada), esperado));
+  }
 });

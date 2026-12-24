@@ -409,4 +409,78 @@ describe("servidor contra o banco de verdade", () => {
     );
     assert.deepEqual(emp, { name: "Loja Nova", print_footer: "Volte sempre" });
   });
+
+  it("com o caixa fechado, so o que tira dinheiro da gaveta e barrado", async () => {
+    const [cli] = await h.admin<{ id: number }>(
+      "insert into customers (company_id, name, kind) values ($1, 'Mista', 'pf') returning id",
+      [C],
+    );
+    const v = await produto();
+    const loja = { loja: L2 };
+    const dinheiro = await vender([{ v }], { ...loja, pago: 50 });
+    const devolvida = await vender([{ v }], { ...loja, pago: 50 });
+    const pix = await vender([{ v }], { ...loja, pago: 50, method: "pix" });
+    const pixDevolvido = await vender([{ v }], { ...loja, pago: 50, method: "pix" });
+    // R$ 50 na gaveta e R$ 50 que o cliente ainda deve.
+    const mista = await com.checkoutFn!("dono", {
+      storeId: L2,
+      customerId: cli!.id,
+      items: [{ variantId: v, quantity: 2, unitPrice: 50 }],
+      payments: [
+        { method: "dinheiro", amount: 50 },
+        { method: "crediario", amount: 50, installments: 1 },
+      ],
+    });
+    const [itemMisto] = await h.admin<{ id: number }>(
+      "select id from sale_items where sale_id = $1",
+      [mista.id],
+    );
+    const cancelar = (id: number) => com.cancelSaleFn!("dono", { id, reason: "teste" });
+    const retrato = async (saleId: number) =>
+      (
+        await h.admin(
+          `select s.status,
+                  (select quantity::int from inventories where store_id = s.store_id and variant_id = $2) as estoque,
+                  (select count(*)::int from returns where sale_id = s.id) as devolucoes,
+                  (select count(*)::int from cash_movements where sale_id = s.id and type <> 'venda') as saidas
+             from sales s where s.id = $1`,
+          [saleId, v],
+        )
+      )[0];
+    const fechado = /Abra o caixa desta loja para .*R\$\s50,00/;
+
+    await fin.closeRegisterFn!("dono", { storeId: L2, counted: 0 });
+    for (const [nome, id, fn] of [
+      ["cancelar", dinheiro.id, () => cancelar(dinheiro.id)],
+      ["devolver", devolvida.id, () => devolver(devolvida.id, devolvida.itens[0]!)],
+    ] as const) {
+      const antes = await retrato(id);
+      await assert.rejects(fn(), fechado, nome);
+      // A transacao inteira volta: nem estoque, nem status, nem devolucao pela metade.
+      assert.deepEqual(await retrato(id), antes, nome);
+    }
+    // A tela recebe o mesmo numero, pra avisar antes de pedir o motivo.
+    const tela = await com.getSaleFn!("dono", { id: dinheiro.id });
+    assert.deepEqual(tela.cashRefund, { inSale: 50, openReceivable: 0, registerOpen: false });
+
+    // Nada sai da gaveta: PIX, e a parte que so abate o que o cliente ainda deve.
+    await cancelar(pix.id);
+    await devolver(pixDevolvido.id, pixDevolvido.itens[0]!);
+    assert.equal((await com.getSaleFn!("dono", { id: pix.id })).cashRefund, null);
+    assert.deepEqual((await com.getSaleFn!("dono", { id: num(mista.id) })).cashRefund, {
+      inSale: 50,
+      openReceivable: 50,
+      registerOpen: false,
+    });
+    await devolver(num(mista.id), itemMisto!.id);
+    // A segunda peca ja nao tem divida pra abater: agora e dinheiro.
+    await assert.rejects(devolver(num(mista.id), itemMisto!.id), fechado);
+
+    // Caixa aberto: passa, e a saida entra na conferencia.
+    await fin.openRegisterFn!("dono", { storeId: L2, amount: 200 });
+    await cancelar(dinheiro.id);
+    await devolver(devolvida.id, devolvida.itens[0]!);
+    await devolver(num(mista.id), itemMisto!.id);
+    assert.equal(await gaveta(L2), 50);
+  });
 });

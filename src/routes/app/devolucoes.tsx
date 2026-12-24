@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { CashClosedNotice } from "@/components/cash-closed-notice";
 import {
   DataTable,
   EmptyState,
@@ -25,7 +26,7 @@ import { SearchField, Toolbar } from "@/components/toolbar";
 import { useDebounced } from "@/hooks/use-debounced";
 import { pageTitle, RETURN_KIND_LABELS } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatQty } from "@/lib/format";
-import { returnAmount } from "@/lib/return-value";
+import { cashRefundPart, returnAmount } from "@/lib/return-value";
 import { mensagemDeErro } from "@/lib/run-action";
 import { createReturnFn, getSaleFn, listReturnsFn, listSalesFn } from "@/lib/server/commerce";
 import { num } from "@/lib/utils";
@@ -47,6 +48,11 @@ type Line = {
   qty: number;
 };
 
+type Gaveta = NonNullable<Awaited<ReturnType<typeof getSaleFn>>["cashRefund"]> & {
+  storeId: number;
+  storeName: string;
+};
+
 function DevolucoesPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -64,6 +70,8 @@ function DevolucoesPage() {
   const [saleId, setSaleId] = useState<number | null>(null);
   const [saleLabel, setSaleLabel] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
+  /** O que esta venda tira da gaveta se for devolvida; `null` = nada. */
+  const [gaveta, setGaveta] = useState<Gaveta | null>(null);
   /**
    * A trava que existia era `disabled={!saleId}` -- impedia confirmar sem
    * venda escolhida, mas nao o duplo clique. Uma devolucao repetida devolve
@@ -110,6 +118,19 @@ function DevolucoesPage() {
     enabled: open,
   });
 
+  // Fechar por fora, no Esc ou depois de confirmar: a próxima devolução começa do zero.
+  // Antes, a venda, o tipo e o motivo da anterior reapareciam.
+  function limpar() {
+    setSaleId(null);
+    setSaleLabel("");
+    setSaleNumber("");
+    setLines([]);
+    setGaveta(null);
+    setKind("parcial");
+    setReason("");
+    setReasonError(null);
+  }
+
   async function loadSaleById(id: number, label?: string) {
     const det = await getSaleFn({ data: { id } });
     const next = (det.items as Record<string, unknown>[])
@@ -128,9 +149,15 @@ function DevolucoesPage() {
       })
       .filter((l) => l.remaining > 0);
     if (!next.length) throw new Error("Nada restante para devolver nesta venda.");
+    const sale = det.sale as { number?: number; store_id: number; store_name: string };
     setSaleId(id);
-    setSaleLabel(label ?? `nº ${String((det.sale as { number?: number }).number ?? id)}`);
+    setSaleLabel(label ?? `nº ${String(sale.number ?? id)}`);
     setLines(next);
+    setGaveta(
+      det.cashRefund
+        ? { ...det.cashRefund, storeId: num(sale.store_id), storeName: String(sale.store_name) }
+        : null,
+    );
   }
 
   async function loadSale() {
@@ -167,6 +194,14 @@ function DevolucoesPage() {
       }),
     0,
   );
+  const emDinheiro = gaveta
+    ? cashRefundPart({
+        total: refund,
+        openReceivable: gaveta.openReceivable,
+        cashInSale: gaveta.inSale,
+      })
+    : 0;
+  const caixaFechado = gaveta != null && !gaveta.registerOpen && emDinheiro > 0.009;
 
   if (list.isPending) return <PageSkeleton />;
   if (list.error) return <QueryError error={list.error} fallback="Erro ao carregar devoluções." />;
@@ -257,13 +292,7 @@ function DevolucoesPage() {
         open={open}
         onOpenChange={(v) => {
           setOpen(v);
-          if (!v) {
-            setSaleId(null);
-            setLines([]);
-            setReason("");
-            setReasonError(null);
-            setSaleNumber("");
-          }
+          if (!v) limpar();
         }}
       >
         <DialogContent className="max-w-lg">
@@ -336,27 +365,39 @@ function DevolucoesPage() {
               <p className="text-sm font-medium tabular">Estorno {formatBRL(refund)}</p>
             </div>
           ) : null}
-          <Field label="Tipo" className="mt-block">
-            <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-              <option value="parcial">Devolução parcial</option>
-              <option value="total">Devolução total</option>
-              <option value="troca">Troca</option>
-            </Select>
-          </Field>
-          <Field label="Motivo" className="mt-block" error={reasonError ?? undefined}>
-            <Textarea
-              value={reason}
-              aria-invalid={reasonError != null}
-              onChange={(e) => {
-                setReason(e.target.value);
-                if (reasonError && e.target.value.trim()) setReasonError(null);
-              }}
-              onBlur={(e) => validateReason(e.target.value)}
+          {gaveta && caixaFechado ? (
+            <CashClosedNotice
+              className="mt-block"
+              acao="Esta devolução"
+              amount={emDinheiro}
+              storeId={gaveta.storeId}
+              storeName={gaveta.storeName}
             />
-          </Field>
+          ) : (
+            <>
+              <Field label="Tipo" className="mt-block">
+                <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+                  <option value="parcial">Devolução parcial</option>
+                  <option value="total">Devolução total</option>
+                  <option value="troca">Troca</option>
+                </Select>
+              </Field>
+              <Field label="Motivo" className="mt-block" error={reasonError ?? undefined}>
+                <Textarea
+                  value={reason}
+                  aria-invalid={reasonError != null}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                    if (reasonError && e.target.value.trim()) setReasonError(null);
+                  }}
+                  onBlur={(e) => validateReason(e.target.value)}
+                />
+              </Field>
+            </>
+          )}
           <DialogFooter>
           <Button
-            disabled={!saleId || confirmando}
+            disabled={!saleId || confirmando || caixaFechado}
             onClick={async () => {
               if (!validateReason(reason)) return;
               if (!saleId || confirmando) return;
@@ -372,10 +413,10 @@ function DevolucoesPage() {
                 await createReturnFn({ data: { saleId, kind, reason, items } });
                 toast.success("Devolução registrada. Estoque e financeiro atualizados.");
                 setOpen(false);
-                setSaleId(null);
-                setLines([]);
+                limpar();
                 void qc.invalidateQueries({ queryKey: ["returns"] });
                 void qc.invalidateQueries({ queryKey: ["sales"] });
+                void qc.invalidateQueries({ queryKey: ["register"] });
               } catch (e) {
                 toast.error(mensagemDeErro(e));
               } finally {

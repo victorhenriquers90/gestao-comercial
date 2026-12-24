@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
+import { CashClosedNotice } from "@/components/cash-closed-notice";
 import { Receipt, type ReceiptCompany, type ReceiptData } from "@/components/receipt";
 import { TaxBreakdown } from "@/components/tax-breakdown";
 import { clickableRow, ConfirmBar, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, PanelSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
@@ -107,7 +108,12 @@ function VendasPage() {
     queryKey: ["sale", openId],
     queryFn: () => getSaleFn({ data: { id: openId! } }),
     enabled: openId != null,
+    // O detalhe diz se o caixa da loja esta aberto. Com o cache padrao (20s),
+    // quem ia abrir o caixa e voltava ainda lia "fechado".
+    staleTime: 0,
   });
+  const gaveta = detail.data?.cashRefund;
+  const caixaFechado = gaveta != null && !gaveta.registerOpen && gaveta.inSale > 0.009;
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => getSettingsFn() });
   const nfceStatus = useQuery({ queryKey: ["nfce-status"], queryFn: () => nfceStatusFn() });
   const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
@@ -473,7 +479,15 @@ function VendasPage() {
               ) : String(detail.data.sale.seller_name ?? "") ? (
                 <p className="text-xs text-muted-foreground">Esta venda não gerou comissão.</p>
               ) : null}
-              {String(detail.data.sale.status) === "finalizada" && podeCancelar ? (
+              {String(detail.data.sale.status) !== "finalizada" || !podeCancelar ? null : gaveta &&
+                caixaFechado ? (
+                <CashClosedNotice
+                  acao="Cancelar esta venda"
+                  amount={gaveta.inSale}
+                  storeId={num(detail.data.sale.store_id)}
+                  storeName={String(detail.data.sale.store_name)}
+                />
+              ) : (
                 <div className="no-print flex items-end gap-2">
                   <Field label="Motivo do cancelamento" className="flex-1" error={reasonError ?? undefined}>
                     <Input
@@ -496,7 +510,7 @@ function VendasPage() {
                     Cancelar venda
                   </Button>
                 </div>
-              ) : null}
+              )}
             </div>
           ) : null}
         </DialogContent>
@@ -517,8 +531,11 @@ function VendasPage() {
             toast.success("Venda cancelada. Estoque restaurado.");
             setOpenId(null);
             void qc.invalidateQueries({ queryKey: ["sales"] });
+            void qc.invalidateQueries({ queryKey: ["register"] });
           } catch (e) {
             toast.error(mensagemDeErro(e));
+            // Se o caixa fechou com o diálogo aberto, o aviso entra no lugar do formulário.
+            void qc.invalidateQueries({ queryKey: ["sale", id] });
           }
         }}
       />
