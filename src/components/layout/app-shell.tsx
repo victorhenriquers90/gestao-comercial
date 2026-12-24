@@ -1,5 +1,5 @@
-import { useRouterState } from "@tanstack/react-router";
-import { ChevronsLeft, ChevronsRight, ChevronsUpDown, Menu, Moon, Store, Sun } from "lucide-react";
+import { Link, useLocation } from "@tanstack/react-router";
+import { ArrowLeft, ChevronsLeft, ChevronsRight, ChevronsUpDown, Menu, Moon, Store, Sun } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { BrandMark } from "@/components/brand";
 import { NoAccess } from "@/components/no-access";
@@ -20,7 +20,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { UserButton } from "@/lib/auth/gates";
 import { ensureCsrfCookie } from "@/lib/auth/client";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
-import { blockedNav, isNavActive, NAV_ITEMS } from "@/lib/nav";
+import { blockedNav, isNavActive, NAV_ITEMS, pdvExit, type NavItem } from "@/lib/nav";
 import { can, ROLE_LABELS, type Role } from "@/lib/permissions";
 import type { Tenant } from "@/lib/server/context";
 import { cn } from "@/lib/utils";
@@ -31,8 +31,12 @@ import { SidebarBody } from "./sidebar";
 export function AppShell({ tenant, children }: { tenant: Tenant; children: ReactNode }) {
   const { collapsed, toggle: toggleSidebar } = useSidebar();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const loc = useLocation();
+  const { pathname } = loc;
   const isPdv = pathname.startsWith("/app/pdv");
+  // Ultima tela fora do PDV: e para onde o Voltar de la leva.
+  const [ultima, setUltima] = useState(loc);
+  if (!isPdv && ultima !== loc) setUltima(loc);
   // So o tablet fica 100% kiosk (pedido explicito: sem barra nenhuma).
   // O PDV de balcao (`/app/pdv`) continua com a barra do topo -- e dali
   // que ele troca de loja e acessa o menu do usuario; SaleBar.tsx nao
@@ -134,7 +138,9 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
                   repetido aqui, ele ainda empurrava a busca para um lugar
                   diferente em cada pagina. Fica so onde nao ha menu. */}
               <div className={cn("topbar-start", !isPdv && "md:hidden")}>
-                {isPdv ? null : (
+                {isPdv ? (
+                  <PdvExit last={ultima} items={items} />
+                ) : (
                   <Button variant="ghost" size="icon" onClick={() => setMobileOpen(true)} aria-label="Abrir menu">
                     <Menu className="size-4" />
                   </Button>
@@ -173,6 +179,29 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
         </div>
       </div>
     </TooltipProvider>
+  );
+}
+
+/** Venda em andamento nao se perde aqui: quem pergunta antes de sair e a tela do PDV (`LeaveSaleDialog`). */
+function PdvExit({ last, items }: { last: { pathname: string; search: object }; items: NavItem[] }) {
+  const exit = pdvExit(last.pathname, items);
+  if (!exit) return null;
+  const { item, back } = exit;
+  const label = `${back ? "Voltar" : "Ir"} para ${item.label}`;
+  return (
+    <Button asChild variant="outline" className="topbar-back mr-2 gap-1.5 pr-3.5 pl-2.5">
+      <Link
+        to={item.href}
+        // Volta na mesma aba. Sem o `id`, que reabriria a ficha aberta pela busca.
+        search={(back ? { ...last.search, id: undefined } : {}) as never}
+        activeOptions={{ exact: true }}
+        aria-label={label}
+        title={label}
+      >
+        <ArrowLeft aria-hidden />
+        {back ? "Voltar" : item.label}
+      </Link>
+    </Button>
   );
 }
 

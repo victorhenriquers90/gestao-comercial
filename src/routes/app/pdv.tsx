@@ -1,10 +1,11 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CartTable } from "@/components/pdv/cart-table";
 import { CustomerDialog } from "@/components/pdv/customer-dialog";
 import { DiscountDialog } from "@/components/pdv/discount-dialog";
 import { HeldSalesDialog } from "@/components/pdv/held-sales-dialog";
+import { LeaveSaleDialog } from "@/components/pdv/leave-sale-dialog";
 import { NfceStatus } from "@/components/pdv/nfce-status";
 import { PaymentDialog } from "@/components/pdv/payment-dialog";
 import { PdvAccessGate } from "@/components/pdv/pdv-access-gate";
@@ -113,6 +114,32 @@ function PdvScreen() {
   const lineDiscountTarget = priced.find((l) => l.variantId === lineDiscountFor) ?? null;
 
   /*
+    O cupom so existe com a tela aberta: sair no meio da venda apagava tudo sem
+    avisar. Vale pra qualquer saida -- Voltar, aviso do sino, voltar do
+    navegador. Fechar ou recarregar a janela tambem pergunta, com o texto do
+    proprio navegador (o F5 fica entre o F4 e o F6).
+  */
+  const temVenda = cart.length > 0;
+  const [guardando, setGuardando] = useState(false);
+  const saida = useBlocker({
+    shouldBlockFn: ({ next }) => temVenda && next.pathname !== "/app/pdv",
+    enableBeforeUnload: () => temVenda,
+    withResolver: true,
+  });
+  const saindo = saida.status === "blocked";
+  useEffect(() => {
+    // Finalizar seguido de Voltar: a venda terminou com a pergunta na tela, e
+    // nao ha mais o que perder. Fica no comprovante.
+    if (saida.status === "blocked" && !temVenda && !guardando) saida.reset();
+  }, [saida, temVenda, guardando]);
+
+  async function guardarESair() {
+    setGuardando(true);
+    if (await holdCart()) saida.proceed?.();
+    else setGuardando(false);
+  }
+
+  /*
     Fechou o ultimo dialogo: foco volta pra busca, pronto pro proximo bipe.
     O Radix devolve o foco ao botao que ABRIU o dialogo (DialogTrigger), e
     aqui eles abrem por atalho (F4/F6/F8/%) ou por botao comum -- sem
@@ -126,6 +153,7 @@ function PdvScreen() {
     lineDiscountOpen ||
     payOpen ||
     heldOpen ||
+    saindo ||
     (receiptOpen && lastSale != null);
   const tinhaDialogo = useRef(false);
   useEffect(() => {
@@ -326,6 +354,16 @@ function PdvScreen() {
         onLoadMore={loadMoreHeld}
         onResume={(id) => void resumeHeld(id)}
         onDiscard={discardHeld}
+      />
+
+      <LeaveSaleDialog
+        open={saindo}
+        lines={summary.lines}
+        total={total}
+        busy={busy || guardando}
+        onStay={() => saida.reset?.()}
+        onDiscard={() => saida.proceed?.()}
+        onHold={() => void guardarESair()}
       />
 
       <CustomerDialog

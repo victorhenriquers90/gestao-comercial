@@ -1321,6 +1321,17 @@
     padding-inline: clamp(1rem, 0.8rem + 1vw, 2rem);
   }
 
+  /* No PDV, a do `.pdv-main`: o Voltar nasce alinhado a busca de produto. */
+  .app-frame:not(.has-sidebar) > .app-header {
+    padding-inline: 1rem;
+  }
+
+  @media (min-width: 1600px) {
+    .app-frame:not(.has-sidebar) > .app-header {
+      padding-inline: 1.5rem;
+    }
+  }
+
   .app-main {
     grid-area: main;
     min-width: 0;
@@ -2419,7 +2430,9 @@
   }
 
   @container topbar (max-width: 26rem) {
-    .topbar-label {
+    /* No PDV do celular o Voltar ocupa a vaga do logo. */
+    .topbar-label,
+    .topbar-back ~ .topbar-brand {
       display: none !important;
     }
   }

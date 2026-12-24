@@ -10872,6 +10872,31 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      Comissão paga com o caixa fechado continua sem lançar saída
      (`settleSellerBatch`).
 
+221. **Saída do PDV, e a venda que se perdia ao sair (2026-12-24, relato do
+     dono).** Ele usa o sistema como app instalado, sem o voltar do navegador, e
+     o PDV esconde o menu: quem entrava não tinha como sair. **Tela que esconde
+     o menu precisa da própria saída.**
+
+     **Destino** (`pdvExit`, em `nav.ts`, testada): a última tela aberta, na
+     mesma aba e sem o `id`, que reabriria a ficha. Aberto direto no PDV, vai ao
+     início do papel. O início do operador é o próprio PDV, então a saída dele é
+     o Caixa: ele tinha a permissão de abrir e fechar, mas não chegava lá.
+
+     **Venda em andamento**: o cupom só existe com a tela aberta, e qualquer
+     saída (aviso do sino, voltar do navegador) o apagava sem avisar. Agora
+     `useBlocker`, em `pdv.tsx`, pergunta antes: continuar, descartar ou guardar
+     (`LeaveSaleDialog`). `holdCart` devolve `true` só quando guardou; sem
+     internet, a venda continua na tela. Fechar ou recarregar a janela usa a
+     pergunta do próprio navegador.
+
+     Dois cuidados: o foco começa em "Continuar a venda", porque o Enter do
+     leitor de código não pode guardar nem descartar; e `enableBeforeUnload` é
+     `true` por padrão no router, então sem a condição toda recarga do PDV
+     perguntaria.
+
+     **Fora, de propósito**: `/app/pdv-tablet` segue sem barra nenhuma, com o
+     próprio "Sair".
+
 ## Como a próxima IA deve trabalhar
 
 - Mudança pequena e verificável; `npm run typecheck` depois de TS.

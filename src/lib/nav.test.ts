@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { blockedNav, NAV_GROUPS, NAV_ITEMS, searchNav } from "./nav.ts";
+import { blockedNav, NAV_GROUPS, NAV_ITEMS, pdvExit, searchNav } from "./nav.ts";
 import { can, type Role } from "./permissions.ts";
 import { foldedMatch, foldText } from "./text.ts";
 
@@ -29,6 +29,39 @@ describe("tela aberta pela URL sem permissao", () => {
     assert.equal(barrada("pdv", "/app"), null);
     assert.equal(barrada("financeiro", "/app/pdv"), null);
     assert.equal(barrada("financeiro", "/app/pdv-tablet"), null);
+  });
+});
+
+describe("saida do PDV", () => {
+  const saida = (role: Role, ultima: string) => {
+    const r = pdvExit(ultima, NAV_ITEMS.filter((i) => can(role, i.perm)));
+    return r && [r.item.href, r.back];
+  };
+
+  it("volta para a ultima tela aberta", () => {
+    assert.deepEqual(saida("admin", "/app/vendas"), ["/app/vendas", true]);
+    assert.deepEqual(saida("caixa", "/app"), ["/app", true]);
+  });
+
+  it("aberto direto no PDV, vai ao inicio do papel", () => {
+    assert.deepEqual(saida("admin", "/app/pdv"), ["/app", false]);
+    assert.deepEqual(saida("vendedor", "/app/pdv-tablet"), ["/app", false]);
+  });
+
+  it("o operador sai para o Caixa, e nao para o inicio, que o devolveria ao PDV", () => {
+    // O login dele passa por /app antes de cair no PDV.
+    assert.deepEqual(saida("pdv", "/app"), ["/app/caixa", false]);
+    assert.deepEqual(saida("pdv", "/app/clientes"), ["/app/clientes", true]);
+  });
+
+  it("nunca leva a uma tela que o papel nao abre, nem de volta ao PDV", () => {
+    for (const role of ["admin", "gerente", "vendedor", "caixa", "pdv"] as const) {
+      for (const { href } of NAV_ITEMS) {
+        const [destino] = saida(role, href)!;
+        assert.notEqual(destino, "/app/pdv");
+        assert.ok(can(role, NAV_ITEMS.find((i) => i.href === destino)!.perm), `${role}: ${href} -> ${destino}`);
+      }
+    }
   });
 });
 

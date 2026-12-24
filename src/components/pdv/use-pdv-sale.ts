@@ -401,16 +401,17 @@ export function usePdvSale() {
     });
   }
 
-  async function holdCart() {
+  /** `true` quando a venda ficou guardada: quem sai da tela depende disso. */
+  async function holdCart(): Promise<boolean> {
     if (!cart.length) {
       toast.error("Inclua produtos para guardar a venda.");
-      return;
+      return false;
     }
     if (!activeStore) {
       toast.error("Selecione uma loja.");
-      return;
+      return false;
     }
-    if (acaoEmCurso.current) return;
+    if (acaoEmCurso.current) return false;
     acaoEmCurso.current = true;
     try {
       await holdSaleFn({
@@ -436,8 +437,10 @@ export function usePdvSale() {
       toast.success("Venda guardada. Recupere quando o cliente voltar.");
       void qc.invalidateQueries({ queryKey: ["held"] });
       searchRef.current?.focus();
+      return true;
     } catch (err) {
       toast.error(mensagemDeErro(err, "Não foi possível guardar a venda."));
+      return false;
     } finally {
       acaoEmCurso.current = false;
     }

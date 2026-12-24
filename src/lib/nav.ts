@@ -100,6 +100,26 @@ export function blockedNav(pathname: string, allowed: (perm: Perm) => boolean): 
   return item && !allowed(item.perm) ? item : null;
 }
 
+/**
+ * Saida do PDV. Ele esconde o menu, e no app instalado nao existe o voltar do
+ * navegador: sem isto a pessoa ficava presa na tela. Leva a ultima tela aberta
+ * (`back`) ou, sem nenhuma, ao inicio do papel. O inicio do operador e o proprio
+ * PDV, entao a saida dele e o Caixa, onde fecha o turno.
+ */
+export function pdvExit(
+  lastPath: string,
+  items: readonly NavItem[],
+): { item: NavItem; back: boolean } | null {
+  const outras = items.filter((i) => i.href !== "/app/pdv");
+  const ultima = outras.find((i) => isNavActive(i.href, lastPath));
+  if (ultima) return { item: ultima, back: true };
+  const inicio =
+    outras.find((i) => i.href === "/app") ??
+    outras.find((i) => i.href === "/app/caixa") ??
+    outras[0];
+  return inicio ? { item: inicio, back: false } : null;
+}
+
 export function isNavActive(href: string, pathname: string): boolean {
   return href === "/app" ? pathname === "/app" : pathname.startsWith(href);
 }
