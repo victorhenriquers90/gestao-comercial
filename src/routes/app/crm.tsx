@@ -3,32 +3,18 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CrmStageLabel } from "@/components/crm-stage";
 import { CustomerPanel } from "@/components/customer-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { clickableRow, EmptyState, KpiCard, PageHeader, PageSkeleton, QueryError } from "@/components/shared";
-import { CRM_STAGE_LABELS, CRM_STAGES, pageTitle, type CrmStage } from "@/lib/constants";
-import { runAction } from "@/lib/run-action";
-import { formatBRL, formatDate } from "@/lib/format";
+import { CRM_STAGE_LABELS, CRM_STAGES, pageTitle } from "@/lib/constants";
+import { mensagemDeErro, runAction } from "@/lib/run-action";
+import { formatBRL, formatDate, formatPhone, plural } from "@/lib/format";
 import { crmBoardFn, listCrmTasksFn, moveCrmFn, toggleCrmTaskFn } from "@/lib/server/party";
 
 const FUNNEL_STAGES = CRM_STAGES.filter((s) => s !== "venda" && s !== "perdido");
-
-/**
- * Cor de topo por coluna do quadro -- progressao do funil, nao decoracao
- * aleatoria: fria/neutra no inicio, esquenta conforme avanca, verde quando
- * fecha, vermelho quando perde. Ajuda a "ler" o quadro de longe (qual coluna
- * e qual) sem precisar do texto do cabecalho.
- */
-const CRM_STAGE_ACCENT: Record<CrmStage, string> = {
-  novo: "var(--info)",
-  interessado: "var(--color-chart-2)",
-  orcamento: "var(--color-chart-3)",
-  negociacao: "var(--warning)",
-  venda: "var(--success)",
-  perdido: "var(--destructive)",
-};
 
 export const Route = createFileRoute("/app/crm")({
   head: () => ({ meta: [{ title: pageTitle("CRM") }] }),
@@ -127,7 +113,7 @@ function CrmPage() {
       {totalCustomers === 0 ? (
         <EmptyState
           icon={Users}
-          title="Você ainda não possui clientes no CRM."
+          title="Nenhum cliente no funil"
           description="Cadastre o primeiro cliente para começar a organizar o funil de vendas, follow-ups e tarefas."
           action={
             <Button asChild>
@@ -142,34 +128,35 @@ function CrmPage() {
           return (
             <div
               key={stage}
-              className="board-col rounded-xl border-t-4 bg-muted/50 p-2"
-              style={{ borderTopColor: CRM_STAGE_ACCENT[stage] }}
+              className="board-col rounded-xl bg-foreground/5 p-1.5"
             >
-              <p className="px-2 pt-2 ed-label">
-                {CRM_STAGE_LABELS[stage]} · {col.count}
+              <p className="flex items-center gap-2 px-2 pt-1.5 text-sm font-semibold">
+                <CrmStageLabel stage={stage} />
+                <span className="tabular ml-auto font-medium text-muted-foreground">{col.count}</span>
               </p>
-              <p className="px-2 pb-2 text-xs tabular text-muted-foreground">{formatBRL(col.totalBought)}</p>
+              <p className="tabular px-2 pb-2 text-xs text-muted-foreground">{formatBRL(col.totalBought)}</p>
               <div className="board-cards">
                 {col.cards.map((c) => (
                   <Card
                     key={c.id}
-                    className="cursor-pointer p-3 shadow-none hover:bg-muted/40"
+                    className="cursor-pointer rounded-lg p-3 hover:border-foreground/25"
                     {...clickableRow<HTMLDivElement>(() => setDetailId(c.id))}
                   >
                     <p className="text-sm font-medium">{c.name}</p>
-                    <p className="text-xs text-muted-foreground">{c.phone ?? c.city ?? "—"}</p>
+                    <p className="text-xs text-muted-foreground">{c.phone ? formatPhone(c.phone) : (c.city ?? "Sem telefone")}</p>
                     <p className="mt-1 text-xs tabular">{formatBRL(c.total_bought)}</p>
                     {c.open_balance > 0 ? (
                       <p className="text-xs text-warning">Em aberto {formatBRL(c.open_balance)}</p>
                     ) : null}
                     {c.open_tasks > 0 ? (
                       <p className="text-xs text-primary">
-                        {c.open_tasks} tarefa{c.open_tasks > 1 ? "s" : ""}
+                        {plural(c.open_tasks, "tarefa", "tarefas")}
                         {c.next_due ? ` · ${formatDate(c.next_due)}` : ""}
                       </p>
                     ) : null}
                     <Select
-                      className="mt-2 h-8 text-xs"
+                      className="mt-2.5 h-8 border-border px-2.5 text-xs"
+                      aria-label={`Etapa de ${c.name}`}
                       value={c.crm_stage}
                       onClick={(e) => e.stopPropagation()}
                       onChange={async (e) => {
@@ -177,7 +164,7 @@ function CrmPage() {
                           await moveCrmFn({ data: { customerId: c.id, stage: e.target.value } });
                           void qc.invalidateQueries({ queryKey: ["customers"] });
                         } catch (err) {
-                          toast.error(err instanceof Error ? err.message : "Falha");
+                          toast.error(mensagemDeErro(err));
                         }
                       }}
                     >

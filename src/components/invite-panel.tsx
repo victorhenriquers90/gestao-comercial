@@ -7,6 +7,7 @@ import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { formatDateTime } from "@/lib/format";
 import { ROLE_LABELS, ROLES, type Role } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { inviteMemberFn, renewInviteFn, revokeInviteFn } from "@/lib/server/session";
 
 type Convite = {
@@ -53,7 +54,7 @@ export function InvitePanel({
       await fn();
       void qc.invalidateQueries({ queryKey: ["settings"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha.");
+      toast.error(mensagemDeErro(e));
     } finally {
       setOcupado(null);
     }

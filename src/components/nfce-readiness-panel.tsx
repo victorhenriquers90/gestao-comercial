@@ -1,3 +1,4 @@
+import { plural } from "@/lib/format";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/badge";
@@ -47,7 +48,7 @@ export function NfceReadinessPanel() {
             ? "Sim — emitindo em produção"
             : d.blockers.length === 0
               ? "Só falta sair do teste"
-              : `${d.blockers.length} pendência(s)`}
+              : plural(d.blockers.length, "pendência", "pendências")}
         </Badge>
       </div>
 
@@ -62,8 +63,8 @@ export function NfceReadinessPanel() {
 
       {d.blockers.length === 0 ? (
         <p className="mt-block text-sm text-muted-foreground">
-          Nenhuma pendência de cadastro. {d.vendasComNota} de {d.vendasFinalizadas} venda(s)
-          finalizada(s) têm nota fiscal válida.
+          Nenhuma pendência de cadastro. {d.vendasComNota} de{" "}
+          {plural(d.vendasFinalizadas, "venda finalizada", "vendas finalizadas")} com nota fiscal válida.
         </p>
       ) : null}
 

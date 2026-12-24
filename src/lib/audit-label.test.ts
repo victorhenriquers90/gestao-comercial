@@ -73,7 +73,7 @@ describe("mudancas da auditoria", () => {
         before_data: { commissionPct: 5, taxRegime: "none", document: "52998224725", store: "Loja Centro" },
         after_data: { commissionPct: 8.5, taxRegime: "clt", document: "52998224725", store: "Loja Shopping" },
       }),
-      ["comissão: 5% → 8.5%", "regime: Sem retenção → CLT (folha)", "loja: Loja Centro → Loja Shopping"],
+      ["comissão: 5% → 8,5%", "regime: Sem retenção → CLT (folha)", "loja: Loja Centro → Loja Shopping"],
     );
     const out = auditChanges({
       action: "update",

@@ -123,8 +123,46 @@ export async function assertStore(
   `;
   if (!rows.length) throw new Error("Loja inválida para esta empresa.");
   if (tenant.role !== "admin" && tenant.homeStoreId != null && tenant.homeStoreId !== storeId) {
-    throw new Error("Você só tem acesso à loja onde está cadastrado.");
+    throw new Error(OUTRA_LOJA);
   }
+}
+
+const OUTRA_LOJA = "Você só tem acesso à loja onde está cadastrado.";
+
+/** Loja a que a pessoa esta presa, ou `null` = empresa inteira. Admin nunca e preso. */
+export function boundStoreId(tenant: Pick<Tenant, "role" | "homeStoreId">): number | null {
+  return tenant.role === "admin" ? null : tenant.homeStoreId;
+}
+
+/**
+ * Loja que uma LEITURA deve filtrar.
+ *
+ * `assertStoreOptional` deixa passar `storeId` vazio, e nas leituras vazio
+ * significa "todas": quem e preso a uma loja via a empresa inteira so por
+ * omitir o campo. Aqui vazio vira a loja da pessoa. Para quem nao e preso,
+ * nada muda (`company_id` ja barra loja de outra empresa).
+ */
+export function scopeStore(
+  tenant: Pick<Tenant, "role" | "homeStoreId">,
+  storeId: number | null | undefined,
+): number | null {
+  const presa = boundStoreId(tenant);
+  if (presa == null) return storeId ?? null;
+  if (storeId != null && storeId !== presa) throw new Error(OUTRA_LOJA);
+  return presa;
+}
+
+/**
+ * Para acao por ID (cancelar venda, baixar titulo...): o pedido nao traz
+ * loja, entao quem manda e a loja GRAVADA no registro. Sem isto, um gerente
+ * preso a loja 1 cancelava a venda da loja 2 so sabendo o numero.
+ */
+export function assertRecordStore(
+  tenant: Pick<Tenant, "role" | "homeStoreId">,
+  storeId: number | string | null | undefined,
+): void {
+  const presa = boundStoreId(tenant);
+  if (presa != null && (storeId == null || Number(storeId) !== presa)) throw new Error(OUTRA_LOJA);
 }
 
 /**
@@ -291,7 +329,11 @@ async function loadTenant(sql: Sql, userId: string): Promise<Tenant | null> {
   `;
   if (!rows.length) return null;
   const m = rows[0]!;
-  const stores = await sql<StoreRef>`
+  // `stores` tem RLS (0046) e o `sql` daqui e o cru, sem empresa no escopo: em
+  // producao isto voltava VAZIO e calado -- seletor de loja sumido, e loja 0
+  // pra quem nao tem loja fixa. A empresa acabou de ser descoberta na consulta
+  // acima, entao ja da pra escopar. (`memberships` e `companies` nao tem RLS.)
+  const stores = await getTenantSql(sql, m.company_id)<StoreRef>`
     select id, name, city from stores
     where company_id = ${m.company_id} and deleted_at is null
     order by id
@@ -382,12 +424,9 @@ export async function ensureTenant(
     `;
     const companyId = company!.id;
 
-    // RLS (fase 2 do P3b, ainda nao ativada em nenhuma tabela nesta
-    // transacao) vai exigir isto definido ANTES de qualquer insert em
-    // tabela com policy -- sem esta linha, no dia em que `stores` (e as
-    // demais do lote 1) ganharem RLS, todo cadastro de empresa nova
-    // quebraria com "new row violates row-level security policy". Dormente
-    // ate la: nenhuma policy existe ainda, entao isto hoje nao muda nada.
+    // Obrigatorio ANTES do primeiro insert em tabela com RLS (migrations
+    // 0041-0047): sem isto, todo cadastro de empresa nova quebra com "new
+    // row violates row-level security policy".
     await tx.query(`select set_config('app.company_id', $1, true)`, [String(companyId)]);
 
     // Sem demonstracao: uma loja so, sem cidade inventada -- endereco errado

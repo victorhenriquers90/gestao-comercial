@@ -26,7 +26,7 @@ import { formatBRL, formatDateTime } from "@/lib/format";
 import { parseMoneyInput } from "@/lib/money-input";
 import { HANDOVER_LABELS, safeAmount, type HandoverCheck } from "@/lib/shift-handover";
 import { can, type Role } from "@/lib/permissions";
-import { runAction } from "@/lib/run-action";
+import { mensagemDeErro, runAction } from "@/lib/run-action";
 import {
   cashMoveFn,
   closeRegisterFn,
@@ -117,7 +117,7 @@ function CaixaPage() {
       setMoveDesc("");
       void qc.invalidateQueries({ queryKey: ["register"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao registrar a movimentação.");
+      toast.error(mensagemDeErro(e, "Falha ao registrar a movimentação."));
     } finally {
       setMovendo(false);
     }
@@ -221,7 +221,7 @@ function CaixaPage() {
       void qc.invalidateQueries({ queryKey: ["cash-closures"] });
       void qc.invalidateQueries({ queryKey: ["notifications"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao fechar o caixa.");
+      toast.error(mensagemDeErro(e, "Falha ao fechar o caixa."));
     } finally {
       setFechando(false);
     }
@@ -256,7 +256,7 @@ function CaixaPage() {
       void qc.invalidateQueries({ queryKey: ["register"] });
       void qc.invalidateQueries({ queryKey: ["cash-closures"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao abrir o caixa.");
+      toast.error(mensagemDeErro(e, "Falha ao abrir o caixa."));
     } finally {
       setOpeningCaixa(false);
     }

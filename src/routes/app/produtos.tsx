@@ -11,14 +11,15 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { NcmBulkPanel } from "@/components/ncm-bulk-panel";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
-import { clickableRow, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { clickableRow, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, PanelSkeleton, QueryError, Td, TdActions, Th, ThActions, toggleSort, type SortState } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { type PickedSupplier, SupplierPicker } from "@/components/supplier-picker";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useSearchId } from "@/hooks/use-search-id";
 import { useSelection } from "@/hooks/use-selection";
 import { labelColor, labelTileStyle } from "@/lib/chart";
 import { UNITS, pageTitle } from "@/lib/constants";
-import { formatBRL, formatPct, formatQty, marginPct } from "@/lib/format";
+import { formatBRL, formatPct, formatQty, marginPct, plural } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import {
   getProductFn,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/server/catalog";
 import { getTenantFn } from "@/lib/server/session";
 import { parseBarcode } from "@/lib/check-digit";
+import { mensagemDeErro } from "@/lib/run-action";
 
 export const Route = createFileRoute("/app/produtos")({
   head: () => ({ meta: [{ title: pageTitle("Produtos") }] }),
@@ -143,6 +145,10 @@ function ProdutosPage() {
     if (paginaVazia) setPage(0);
   }, [paginaVazia]);
 
+  /** Produto cujos dados estao no formulario; ate chegar, o dialogo mostra o esqueleto. */
+  const [formDe, setFormDe] = useState<number | null>(null);
+  const abrindo = editId != null && formDe !== editId;
+  const pedido = useRef(0);
   const [tagsFor, setTagsFor] = useState<number | null>(null);
   const tagsProduct = useQuery({
     queryKey: ["product-tags", tagsFor, storeId],
@@ -189,11 +195,18 @@ function ProdutosPage() {
    */
   async function openForEdit(id: number) {
     openedFor.current = id;
+    // Abre na hora, com o esqueleto: o clique so dava sinal quando o servidor
+    // respondia. O formulario so entra completo, pelo motivo acima, e a
+    // resposta de um produto que a pessoa ja largou e ignorada.
+    const n = ++pedido.current;
+    setEditId(id);
+    setNameError(null);
+    setFormDe(null);
+    setOpen(true);
     try {
       const d = await getProductFn({ data: { id, storeId: storeId ?? undefined } });
+      if (n !== pedido.current) return;
       const pr = d.product as Record<string, unknown>;
-      setEditId(id);
-      setNameError(null);
       setForm({
         ...empty,
         name: String(pr.name ?? ""),
@@ -217,10 +230,17 @@ function ProdutosPage() {
         ncm: pr.ncm ? String(pr.ncm) : "",
         cfop: pr.cfop ? String(pr.cfop) : "5102",
       });
-      setOpen(true);
+      setFormDe(id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Produto não encontrado.");
+      if (n !== pedido.current) return;
+      fecharDialogo();
+      toast.error(mensagemDeErro(e, "Produto não encontrado."));
     }
+  }
+
+  function fecharDialogo() {
+    pedido.current++;
+    setOpen(false);
   }
 
   useEffect(() => {
@@ -280,7 +300,7 @@ function ProdutosPage() {
       void qc.invalidateQueries({ queryKey: ["product-picker"] });
       void qc.invalidateQueries({ queryKey: ["stock"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao salvar");
+      toast.error(mensagemDeErro(e, "Falha ao salvar"));
     } finally {
       setSalvando(false);
     }
@@ -297,7 +317,7 @@ function ProdutosPage() {
       setNovaCategoria("");
       toast.success("Categoria criada.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao criar categoria.");
+      toast.error(mensagemDeErro(e, "Falha ao criar categoria."));
     } finally {
       setCriandoCategoria(false);
     }
@@ -314,7 +334,7 @@ function ProdutosPage() {
                 lugar nenhum de Produtos -- só na recusa da emissão. */}
             <Button variant="outline" onClick={() => setNcmOpen(true)}>
               NCM fiscal
-              {ncmPend.data?.pendentes ? ` · ${ncmPend.data.pendentes} pendente(s)` : ""}
+              {ncmPend.data?.pendentes ? ` · ${plural(ncmPend.data.pendentes, "pendente", "pendentes")}` : ""}
             </Button>
             {podeGerenciarProdutos ? (
               <Button
@@ -343,23 +363,24 @@ function ProdutosPage() {
           <KpiCard label="Inativos" value={String(kpis.inactiveCount)} />
         </div>
       ) : null}
-      <Input
-        className="mb-4 max-w-sm"
-        placeholder="Buscar nome, SKU ou código"
-        aria-label="Buscar produto por nome, SKU ou código"
-        value={q}
-        onChange={(e) => {
-          setQ(e.target.value);
-          setPage(0);
-        }}
-      />
+      <Toolbar>
+        <SearchField
+          label="Buscar produto por nome, SKU ou código"
+          placeholder="Buscar nome, SKU ou código"
+          value={q}
+          onChange={(v) => {
+            setQ(v);
+            setPage(0);
+          }}
+        />
+      </Toolbar>
       {!items.length ? (
         // Antes qualquer lista vazia dizia "Você ainda não possui produtos
         // cadastrados" -- inclusive uma busca sem resultado, o que fazia
         // parecer que o catalogo tinha sumido.
         termo ? (
           <EmptyState
-            title={`Nenhum produto encontrado para “${termo}”.`}
+            title={`Nenhum produto encontrado para “${termo}”`}
             description="Confira a grafia ou busque pelo SKU ou código de barras."
             action={
               <Button variant="outline" onClick={() => setQ("")}>
@@ -370,7 +391,7 @@ function ProdutosPage() {
         ) : (
           <EmptyState
             icon={Package}
-            title="Você ainda não possui produtos cadastrados."
+            title="Nenhum produto cadastrado"
             description="Cadastre o primeiro item para vender no PDV."
             action={
               podeGerenciarProdutos ? (
@@ -394,7 +415,7 @@ function ProdutosPage() {
               {canSeeCost ? <Th className="col-num">Margem</Th> : null}
               <Th className="col-num" sortKey="stock" sort={sort} onSort={onSort}>Estoque</Th>
               <Th sortKey="active" sort={sort} onSort={onSort}>Status</Th>
-              <Th />
+              <ThActions />
             </tr>
           }
         >
@@ -455,7 +476,7 @@ function ProdutosPage() {
               <Td>
                 <Badge variant={p.isActive ? "success" : "muted"}>{p.isActive ? "Ativo" : "Inativo"}</Badge>
               </Td>
-              <Td>
+              <TdActions>
                 {/* aria-label alem do title: title vira tooltip no mouse, mas
                     nem todo leitor de tela o anuncia como nome, e no toque ele
                     nao aparece nunca. */}
@@ -471,7 +492,7 @@ function ProdutosPage() {
                 >
                   <Printer className="size-3.5" />
                 </Button>
-              </Td>
+              </TdActions>
             </tr>
           ))}
         </DataTable>
@@ -479,174 +500,179 @@ function ProdutosPage() {
         </div>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : fecharDialogo())}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{editId ? "Editar produto" : "Novo produto"}</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-block sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <ImageField
-                value={form.imageUrl}
-                onChange={(imageUrl) => setForm({ ...form, imageUrl })}
-                label="Foto do produto"
-                aspect="1:1"
-                maxPx={720}
-                suggest={form.name}
-                kind="product"
-              />
-            </div>
-            <Field label="Nome" className="sm:col-span-2" error={nameError ?? undefined}>
-              <Input
-                value={form.name}
-                aria-invalid={nameError != null}
-                onChange={(e) => {
-                  setForm({ ...form, name: e.target.value });
-                  if (nameError && e.target.value.trim()) setNameError(null);
-                }}
-                onBlur={(e) => validateName(e.target.value)}
-              />
-            </Field>
-            <Field label="SKU">
-              <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
-            </Field>
-            <Field label="Código de barras">
-              <Input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
-            </Field>
-            <Field label="Código interno">
-              <Input value={form.internalCode} onChange={(e) => setForm({ ...form, internalCode: e.target.value })} />
-            </Field>
-            <Field label="NCM">
-              <Input
-                value={form.ncm}
-                inputMode="numeric"
-                placeholder="00000000"
-                onChange={(e) => setForm({ ...form, ncm: e.target.value })}
-              />
-              <p className="text-xs text-muted-foreground">Classificação fiscal — exigida pra emitir NFC-e.</p>
-            </Field>
-            <Field label="CFOP">
-              <Input value={form.cfop} onChange={(e) => setForm({ ...form, cfop: e.target.value })} />
-            </Field>
-            <Field label="Unidade">
-              <Select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
-                {UNITS.map((u) => (
-                  <option key={u}>{u}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Categoria">
-              <Select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
-                <option value="">—</option>
-                {(cats.data ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
-              <div className="mt-1.5 flex gap-1.5">
-                <Input
-                  placeholder="Nova categoria"
-                  aria-label="Nome da nova categoria"
-                  value={novaCategoria}
-                  onChange={(e) => setNovaCategoria(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void criarCategoria();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!novaCategoria.trim() || criandoCategoria}
-                  onClick={() => void criarCategoria()}
-                >
-                  {criandoCategoria ? "Criando…" : "Criar"}
-                </Button>
+          {abrindo ? (
+            <PanelSkeleton rows={12} />
+          ) : (
+            <>
+              <div className="grid gap-block sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <ImageField
+                    value={form.imageUrl}
+                    onChange={(imageUrl) => setForm({ ...form, imageUrl })}
+                    label="Foto do produto"
+                    aspect="1:1"
+                    maxPx={720}
+                    suggest={form.name}
+                    kind="product"
+                  />
+                </div>
+                <Field label="Nome" className="sm:col-span-2" error={nameError ?? undefined}>
+                  <Input
+                    value={form.name}
+                    aria-invalid={nameError != null}
+                    onChange={(e) => {
+                      setForm({ ...form, name: e.target.value });
+                      if (nameError && e.target.value.trim()) setNameError(null);
+                    }}
+                    onBlur={(e) => validateName(e.target.value)}
+                  />
+                </Field>
+                <Field label="SKU">
+                  <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+                </Field>
+                <Field label="Código de barras">
+                  <Input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
+                </Field>
+                <Field label="Código interno">
+                  <Input value={form.internalCode} onChange={(e) => setForm({ ...form, internalCode: e.target.value })} />
+                </Field>
+                <Field label="NCM">
+                  <Input
+                    value={form.ncm}
+                    inputMode="numeric"
+                    placeholder="00000000"
+                    onChange={(e) => setForm({ ...form, ncm: e.target.value })}
+                  />
+                  <p className="text-xs text-muted-foreground">Classificação fiscal — exigida pra emitir NFC-e.</p>
+                </Field>
+                <Field label="CFOP">
+                  <Input value={form.cfop} onChange={(e) => setForm({ ...form, cfop: e.target.value })} />
+                </Field>
+                <Field label="Unidade">
+                  <Select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
+                    {UNITS.map((u) => (
+                      <option key={u}>{u}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Categoria">
+                  <Select value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}>
+                    <option value="">—</option>
+                    {(cats.data ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <div className="mt-1.5 flex gap-1.5">
+                    <Input
+                      placeholder="Nova categoria"
+                      aria-label="Nome da nova categoria"
+                      value={novaCategoria}
+                      onChange={(e) => setNovaCategoria(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void criarCategoria();
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!novaCategoria.trim() || criandoCategoria}
+                      onClick={() => void criarCategoria()}
+                    >
+                      {criandoCategoria ? "Criando…" : "Criar"}
+                    </Button>
+                  </div>
+                </Field>
+                {/* Sem isto nao havia NENHUM jeito de ligar produto a fornecedor
+                    na UI inteira -- a Sugestao de compra (Compras > aba
+                    Sugestao) agrupa por fornecedor e manda "defina o fornecedor
+                    no cadastro do produto" pra um campo que nao existia, entao
+                    todo produto caia sempre em "Sem fornecedor definido". */}
+                <Field label="Fornecedor">
+                  <SupplierPicker
+                    value={form.supplier}
+                    onChange={(s) => setForm({ ...form, supplier: s })}
+                    placeholder="Sem fornecedor — digite para buscar"
+                  />
+                </Field>
+                {/* Some pra quem nao tem purchases.read (vendedor/caixa) -- sem
+                    products.write mesmo, eles nunca salvariam de qualquer
+                    jeito (o servidor recusa), mas o campo ali já revelaria o
+                    custo real antes mesmo de tentar. */}
+                {canSeeCost ? (
+                  <Field label="Custo">
+                    <Input type="number" step="0.01" value={form.cost} onChange={(e) => setForm({ ...form, cost: Number(e.target.value) })} />
+                  </Field>
+                ) : null}
+                <Field label="Preço">
+                  <Input type="number" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} />
+                </Field>
+                <Field label="Preço promocional">
+                  {/* type="number", igual Custo/Preço ao lado: sem isto era o
+                      unico campo de dinheiro do dialogo em texto livre --
+                      "19,90" (formato brasileiro normal) virava NaN no
+                      Number() do save, o banco aceita NaN num numeric, e na
+                      leitura num() zera de volta pra 0 -- a promocao nunca
+                      aplicava em lugar nenhum, sem erro nenhum avisando. */}
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={form.promoPrice}
+                    onChange={(e) => setForm({ ...form, promoPrice: e.target.value })}
+                  />
+                </Field>
+                <Field label="Estoque mínimo">
+                  <Input type="number" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: Number(e.target.value) })} />
+                </Field>
+                {!editId ? (
+                  <Field
+                    label={form.variantsText.trim() ? "Estoque inicial (por variação, em Estoque)" : "Estoque inicial nesta loja"}
+                  >
+                    <Input
+                      type="number"
+                      min={0}
+                      step="1"
+                      placeholder="0"
+                      disabled={Boolean(form.variantsText.trim()) || !storeId}
+                      value={form.initialStock}
+                      onChange={(e) => setForm({ ...form, initialStock: e.target.value })}
+                    />
+                  </Field>
+                ) : null}
+                <Field label="Localização" className="sm:col-span-2">
+                  <Input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+                </Field>
+                <Field label="Descrição" className="sm:col-span-2">
+                  <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </Field>
+                <Field label="Variações (cor / tamanho, uma por linha)" className="sm:col-span-2">
+                  <Textarea
+                    placeholder={"Preta / P\nPreta / M\nBranca / P"}
+                    value={form.variantsText}
+                    onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
+                  />
+                </Field>
+                <label className="flex items-center gap-2 text-sm">
+                  <NativeCheckbox checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />
+                  Ativo
+                </label>
               </div>
-            </Field>
-            {/* Sem isto nao havia NENHUM jeito de ligar produto a fornecedor
-                na UI inteira -- a Sugestao de compra (Compras > aba
-                Sugestao) agrupa por fornecedor e manda "defina o fornecedor
-                no cadastro do produto" pra um campo que nao existia, entao
-                todo produto caia sempre em "Sem fornecedor definido". */}
-            <Field label="Fornecedor">
-              <SupplierPicker
-                value={form.supplier}
-                onChange={(s) => setForm({ ...form, supplier: s })}
-                placeholder="Sem fornecedor — digite para buscar"
-              />
-            </Field>
-            {/* Some pra quem nao tem purchases.read (vendedor/caixa) -- sem
-                products.write mesmo, eles nunca salvariam de qualquer
-                jeito (o servidor recusa), mas o campo ali já revelaria o
-                custo real antes mesmo de tentar. */}
-            {canSeeCost ? (
-              <Field label="Custo">
-                <Input type="number" step="0.01" value={form.cost} onChange={(e) => setForm({ ...form, cost: Number(e.target.value) })} />
-              </Field>
-            ) : null}
-            <Field label="Preço">
-              <Input type="number" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} />
-            </Field>
-            <Field label="Preço promocional">
-              {/* type="number", igual Custo/Preço ao lado: sem isto era o
-                  unico campo de dinheiro do dialogo em texto livre --
-                  "19,90" (formato brasileiro normal) virava NaN no
-                  Number() do save, o banco aceita NaN num numeric, e na
-                  leitura num() zera de volta pra 0 -- a promocao nunca
-                  aplicava em lugar nenhum, sem erro nenhum avisando. */}
-              <Input
-                type="number"
-                step="0.01"
-                value={form.promoPrice}
-                onChange={(e) => setForm({ ...form, promoPrice: e.target.value })}
-              />
-            </Field>
-            <Field label="Estoque mínimo">
-              <Input type="number" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: Number(e.target.value) })} />
-            </Field>
-            {!editId ? (
-              <Field
-                label={form.variantsText.trim() ? "Estoque inicial (por variação, em Estoque)" : "Estoque inicial nesta loja"}
-              >
-                <Input
-                  type="number"
-                  min={0}
-                  step="1"
-                  placeholder="0"
-                  disabled={Boolean(form.variantsText.trim()) || !storeId}
-                  value={form.initialStock}
-                  onChange={(e) => setForm({ ...form, initialStock: e.target.value })}
-                />
-              </Field>
-            ) : null}
-            <Field label="Localização" className="sm:col-span-2">
-              <Input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
-            </Field>
-            <Field label="Descrição" className="sm:col-span-2">
-              <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            </Field>
-            <Field label="Variações (cor / tamanho, uma por linha)" className="sm:col-span-2">
-              <Textarea
-                placeholder={"Preta / P\nPreta / M\nBranca / P"}
-                value={form.variantsText}
-                onChange={(e) => setForm({ ...form, variantsText: e.target.value })}
-              />
-            </Field>
-            <label className="flex items-center gap-2 text-sm">
-              <NativeCheckbox checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />
-              Ativo
-            </label>
-          </div>
-          <DialogFooter>
-            <Button disabled={salvando} onClick={() => void save()}>
-              {salvando ? "Salvando…" : "Salvar"}
-            </Button>
-          </DialogFooter>
+              <DialogFooter>
+                <Button disabled={salvando} onClick={() => void save()}>
+                  {salvando ? "Salvando…" : "Salvar"}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -665,7 +691,7 @@ function ProdutosPage() {
             <DialogTitle>Etiquetas</DialogTitle>
           </DialogHeader>
           {tagsProduct.isPending ? (
-            <p className="text-sm text-muted-foreground">Carregando…</p>
+            <PanelSkeleton rows={4} />
           ) : (
             <PriceTags items={tagItems} storeName={tenant.data?.companyName} onClose={() => setTagsFor(null)} />
           )}

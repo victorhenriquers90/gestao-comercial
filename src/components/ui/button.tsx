@@ -18,12 +18,10 @@ const buttonVariants = cva(
         default:
           "bg-primary text-primary-foreground shadow-soft hover:-translate-y-px hover:shadow-pop hover:brightness-110",
         secondary: "bg-secondary text-secondary-foreground hover:-translate-y-px hover:bg-secondary/80",
-        // hover:border-primary/40: so bg-muted no hover ficava neutro demais
-        // perto dos outros variantes, que agora todos reagem com a cor da
-        // marca -- um toque de verde na borda junta o outline ao resto sem
-        // precisar preencher o fundo inteiro (continua "baixa enfase").
+        // Borda um degrau acima da do cartao: com a mesma, o botao se perdia
+        // sobre o cartao. A cor da marca entra so no hover.
         outline:
-          "border border-border bg-card text-foreground hover:-translate-y-px hover:border-primary/40 hover:bg-muted hover:shadow-soft",
+          "border border-foreground/20 bg-card text-foreground hover:-translate-y-px hover:border-primary/45 hover:bg-muted hover:shadow-soft",
         ghost: "text-muted-foreground hover:bg-muted hover:text-foreground",
         destructive:
           "bg-destructive text-destructive-foreground shadow-soft hover:-translate-y-px hover:shadow-pop hover:brightness-110",
@@ -31,8 +29,8 @@ const buttonVariants = cva(
       },
       size: {
         default: "h-10 px-4",
-        sm: "h-8 rounded-sm px-3 text-xs",
-        lg: "h-12 rounded-lg px-5 text-base",
+        sm: "h-8 px-3 text-xs",
+        lg: "h-12 px-5 text-base",
         // Circular, nao squircle: convencao comum pra botao so-icone (menu,
         // notificacao, tema) em interfaces atuais -- lia como um "toque"
         // discreto, nao como um mini-botao de texto sem texto.

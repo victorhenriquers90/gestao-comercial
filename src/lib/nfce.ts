@@ -139,10 +139,10 @@ function money(n: number): number {
   return Math.round(n * 100 + 1e-6) / 100;
 }
 
-export function allocateHeaderDiscount(
-  items: NfceItemInput[],
+export function allocateHeaderDiscount<T extends { total: number; discount: number }>(
+  items: T[],
   headerDiscount: number,
-): NfceItemInput[] {
+): T[] {
   if (headerDiscount <= 0 || items.length === 0) return items;
   // Arredonda o bruto de cada linha ANTES de somar/repartir -- não só o
   // resultado -- senão a soma dos totais de saída (cada um já arredondado

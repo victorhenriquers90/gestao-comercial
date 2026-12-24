@@ -8,12 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { clickableRow, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useSearchId } from "@/hooks/use-search-id";
 import { pageTitle } from "@/lib/constants";
-import { formatBRL, formatDoc } from "@/lib/format";
+import { formatBRL, formatDoc, formatPhone } from "@/lib/format";
 import { parseCnpj, maskCnpj } from "@/lib/document";
 import { can } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { listSuppliersFn, saveSupplierFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
 
@@ -112,23 +114,22 @@ function FornecedoresPage() {
           <KpiCard label="Com saldo em aberto" value={String(kpis.debtorCount)} />
         </div>
       ) : null}
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Input
-          className="max-w-sm"
+      <Toolbar>
+        <SearchField
+          label="Buscar fornecedor por razão social, nome fantasia ou CNPJ"
           placeholder="Razão social, nome fantasia ou CNPJ"
-          aria-label="Buscar fornecedor por razão social, nome fantasia ou CNPJ"
           value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
+          onChange={(v) => {
+            setQ(v);
             setPage(0);
           }}
         />
-      </div>
+      </Toolbar>
       {!items.length ? (
         // Busca sem resultado nao e "nenhum fornecedor cadastrado".
         termo ? (
           <EmptyState
-            title={`Nenhum fornecedor encontrado para “${termo}”.`}
+            title={`Nenhum fornecedor encontrado para “${termo}”`}
             description="Confira a grafia ou busque pelo CNPJ."
             action={
               <Button variant="outline" onClick={() => { setQ(""); setPage(0); }}>
@@ -139,7 +140,7 @@ function FornecedoresPage() {
         ) : (
           <EmptyState
             icon={Factory}
-            title="Você ainda não possui fornecedores cadastrados."
+            title="Nenhum fornecedor cadastrado"
             description="Cadastre o primeiro fornecedor para emitir pedidos de compra."
             action={
               podeGerenciarFornecedores ? (
@@ -157,7 +158,7 @@ function FornecedoresPage() {
               <Th>CNPJ</Th>
               <Th>Contato</Th>
               <Th className="col-num" sortKey="total_bought" sort={sort} onSort={onSort}>Comprado</Th>
-              <Th sortKey="orders" sort={sort} onSort={onSort}>Pedidos</Th>
+              <Th className="col-num" sortKey="orders" sort={sort} onSort={onSort}>Pedidos</Th>
               <Th className="col-num" sortKey="open_balance" sort={sort} onSort={onSort}>A pagar</Th>
             </tr>
           }
@@ -173,9 +174,9 @@ function FornecedoresPage() {
                 <p className="text-xs text-muted-foreground">{s.legalName}</p>
               </Td>
               <Td>{formatDoc(s.document)}</Td>
-              <Td>{s.phone ?? s.email ?? "—"}</Td>
+              <Td>{s.phone ? formatPhone(s.phone) : (s.email ?? "—")}</Td>
               <Td className="tabular col-num">{formatBRL(s.totalBought)}</Td>
-              <Td>{s.orders}</Td>
+              <Td className="tabular col-num">{s.orders}</Td>
               <Td className="tabular col-num">{formatBRL(s.openBalance)}</Td>
             </tr>
           ))}
@@ -243,7 +244,7 @@ function FornecedoresPage() {
                   setOpen(false);
                   void qc.invalidateQueries({ queryKey: ["suppliers"] });
                 } catch (e) {
-                  toast.error(e instanceof Error ? e.message : "Falha");
+                  toast.error(mensagemDeErro(e));
                 } finally {
                   setSalvando(false);
                 }

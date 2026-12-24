@@ -17,7 +17,7 @@ import {
   valorDigitado,
 } from "@/lib/pdv-sale";
 import { bestPromo } from "@/lib/promo";
-import { runAction } from "@/lib/run-action";
+import { mensagemDeErro, runAction } from "@/lib/run-action";
 import {
   checkoutFn,
   discardHeldFn,
@@ -437,7 +437,7 @@ export function usePdvSale() {
       void qc.invalidateQueries({ queryKey: ["held"] });
       searchRef.current?.focus();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível guardar a venda.");
+      toast.error(mensagemDeErro(err, "Não foi possível guardar a venda."));
     } finally {
       acaoEmCurso.current = false;
     }
@@ -493,7 +493,7 @@ export function usePdvSale() {
       else toast.success("Venda recuperada.");
       void qc.invalidateQueries({ queryKey: ["held"] });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível recuperar a venda.");
+      toast.error(mensagemDeErro(err, "Não foi possível recuperar a venda."));
     }
   }
 
@@ -554,9 +554,12 @@ export function usePdvSale() {
     // CPF. `docDispensado` e marcado quando o operador pergunta e o cliente
     // diz que nao quer (dialogo de cliente, botao "Nao informar") -- conta
     // como resolvido, igual a ter um CPF ou um cliente vinculado.
+    //
+    // Sem toast de erro aqui nem no pagamento vazio, logo abaixo: o dialogo que
+    // abre JA e a pergunta. Dois avisos vermelhos em toda venda normal ensinam
+    // o operador a ignorar o vermelho que importa.
     if (!cpfNota && !customer && !docDispensado) {
       setCustOpen(true);
-      toast.error("Informe o CPF/CNPJ na nota (ou marque que o cliente não quis informar).");
       return;
     }
     /*
@@ -620,13 +623,20 @@ export function usePdvSale() {
         dessa mesma conveniencia.
       */
       openPay();
-      toast.error("Informe a forma de pagamento antes de finalizar.");
       return;
     }
     if (pays.reduce((a, p) => a + p.amount, 0) + 0.05 < total) {
       setPayOpen(true);
       toast.error(
         `Pagamento incompleto: faltam ${formatBRL(total - pays.reduce((a, p) => a + p.amount, 0))}.`,
+      );
+      return;
+    }
+    const aMais = pays.reduce((a, p) => a + p.amount, 0) - total;
+    if (aMais > 0.05) {
+      setPayOpen(true);
+      toast.error(
+        `Pagamento passa do total em ${formatBRL(aMais)}. Se o cliente deu uma nota maior, informe em "Valor recebido".`,
       );
       return;
     }
@@ -674,7 +684,7 @@ export function usePdvSale() {
       void qc.invalidateQueries({ queryKey: ["register"] });
       searchRef.current?.focus();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível finalizar a venda.");
+      toast.error(mensagemDeErro(err, "Não foi possível finalizar a venda."));
     } finally {
       acaoEmCurso.current = false;
       setBusy(false);
@@ -723,7 +733,7 @@ export function usePdvSale() {
       aplicarStatusNota(saleId, r);
     } catch (e) {
       if (nfceDaVenda.current !== saleId) return;
-      const msg = e instanceof Error ? e.message : "Falha ao emitir a nota fiscal.";
+      const msg = mensagemDeErro(e, "Falha ao emitir a nota fiscal.");
       setNfce({ fase: "erro", mensagens: [msg] });
       toast.error(`NFC-e não emitida: ${msg}`);
     }
@@ -736,7 +746,7 @@ export function usePdvSale() {
     try {
       aplicarStatusNota(saleId, await refreshNfceStatusFn({ data: { saleId } }));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível consultar a nota.");
+      toast.error(mensagemDeErro(e, "Não foi possível consultar a nota."));
     } finally {
       setNfceConsultando(false);
     }
@@ -756,7 +766,7 @@ export function usePdvSale() {
       void qc.invalidateQueries({ queryKey: ["register"] });
       searchRef.current?.focus();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível abrir o caixa.");
+      toast.error(mensagemDeErro(e, "Não foi possível abrir o caixa."));
     } finally {
       setOpeningCaixa(false);
     }

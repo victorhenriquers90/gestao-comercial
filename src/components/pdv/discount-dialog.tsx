@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
-import { formatBRL, formatPct } from "@/lib/format";
+import { formatBRL, formatPct, formatRate } from "@/lib/format";
 import { parseMoneyInput } from "@/lib/money-input";
 import { cn } from "@/lib/utils";
 
@@ -74,8 +74,8 @@ export function DiscountDialog(p: Props) {
   const outros = p.operatorPct(0);
   const motivo =
     Number.isFinite(outros) && outros > 0.005
-      ? `Somado aos outros descontos desta venda (${formatPct(outros)}), passa do limite de ${p.limitPct}% do seu perfil.`
-      : `Acima do limite de ${p.limitPct}% do seu perfil.`;
+      ? `Somado aos outros descontos desta venda (${formatPct(outros)}), passa do limite de ${formatRate(p.limitPct)} do seu perfil.`
+      : `Acima do limite de ${formatRate(p.limitPct)} do seu perfil.`;
 
   function aplicar(e: FormEvent) {
     e.preventDefault();
@@ -94,13 +94,13 @@ export function DiscountDialog(p: Props) {
         <DialogHeader>
           <DialogTitle>{p.title ?? "Desconto na venda"}</DialogTitle>
           <DialogDescription>
-            Limite do seu perfil: {p.limitPct}% da venda.
+            Limite do seu perfil: {formatRate(p.limitPct)} da venda.
             {p.note ? <span className="mt-1 block">{p.note}</span> : null}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={aplicar}>
           <div
-            className="grid grid-cols-2 gap-1 rounded-sm bg-muted p-1"
+            className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
             role="radiogroup"
             aria-label="Tipo de desconto"
           >
@@ -138,7 +138,7 @@ export function DiscountDialog(p: Props) {
                 {mode === "pct" ? "%" : "R$"}
               </span>
               <Input
-                className="h-11 rounded-sm pl-9 text-base tabular"
+                className="h-11 rounded-md pl-9 text-base tabular"
                 inputMode="decimal"
                 autoFocus
                 value={input}
@@ -146,7 +146,7 @@ export function DiscountDialog(p: Props) {
               />
             </div>
           </Field>
-          <div className="mt-3 flex items-baseline justify-between rounded-sm bg-muted px-3 py-2 text-sm">
+          <div className="mt-3 flex items-baseline justify-between rounded-md bg-muted px-3 py-2 text-sm">
             <span className="text-muted-foreground">{p.totalLabel ?? "Novo total"}</span>
             <span className={cn("font-semibold tabular", acimaDoLimite && "text-destructive")}>
               {formatBRL(Math.max(0, p.subtotal - valor))}
@@ -158,7 +158,7 @@ export function DiscountDialog(p: Props) {
               <Button
                 type="button"
                 variant="outline"
-                className="h-11 rounded-sm"
+                className="h-11 rounded-md"
                 onClick={() => {
                   p.onRemove?.();
                   p.onOpenChange(false);
@@ -167,7 +167,7 @@ export function DiscountDialog(p: Props) {
                 Remover
               </Button>
             ) : null}
-            <Button type="submit" className="h-11 rounded-sm" disabled={!valido || acimaDoLimite}>
+            <Button type="submit" className="h-11 rounded-md" disabled={!valido || acimaDoLimite}>
               Aplicar desconto
             </Button>
           </DialogFooter>

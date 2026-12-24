@@ -10,7 +10,8 @@ export type PickerRow = { title: string; subtitle?: string; aside?: string };
 
 export type SearchPickerProps<T extends { id: number }, V extends { id: number; name: string }> = {
   value: V | null;
-  onChange: (v: V | null) => void;
+  /** `auto`: escolhido por `autoPick`, sem clique nem Enter. */
+  onChange: (v: V | null, auto?: boolean) => void;
   /** Prefixo da chave do react-query (o termo digitado é acrescentado). Comece pela chave que a tela invalida. */
   queryKey: readonly unknown[];
   search: (term: string, limit: number) => Promise<{ items: T[]; total: number }>;
@@ -23,6 +24,8 @@ export type SearchPickerProps<T extends { id: number }, V extends { id: number; 
   listLabel: string;
   emptyText: string;
   noMatchText: (term: string) => string;
+  /** Escolhe sozinho quando o resultado chega (codigo de barras bipado). */
+  autoPick?: (items: T[], term: string) => T | undefined;
   disabled?: boolean;
 };
 
@@ -53,6 +56,7 @@ export function SearchPicker<T extends { id: number }, V extends { id: number; n
   listLabel,
   emptyText,
   noMatchText,
+  autoPick,
   disabled,
 }: SearchPickerProps<T, V>) {
   const [q, setQ] = useState("");
@@ -60,7 +64,10 @@ export function SearchPicker<T extends { id: number }, V extends { id: number; n
   const [active, setActive] = useState(0);
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const trocarRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
+  const focarTrocar = useRef(false);
+  const fechar = useRef<ReturnType<typeof setTimeout>>(undefined);
   const termo = useDebounced(q.trim(), 200);
 
   const result = useQuery({
@@ -83,19 +90,38 @@ export function SearchPicker<T extends { id: number }, V extends { id: number; n
     if (!value && refocus.current) {
       refocus.current = false;
       inputRef.current?.focus();
+      setAberto(true);
     }
+    // O campo some quando a escolha vira etiqueta. Sem passar o foco adiante,
+    // o Tab recomecava do primeiro campo do dialogo.
+    if (value && focarTrocar.current) trocarRef.current?.focus();
+    focarTrocar.current = false;
   }, [value]);
 
-  function escolher(item: T) {
-    onChange(toValue(item));
+  useEffect(() => () => clearTimeout(fechar.current), []);
+
+  function escolher(item: T, auto = false) {
+    focarTrocar.current = true;
+    onChange(toValue(item), auto);
     setQ("");
     setAberto(false);
   }
 
+  // Leitor de codigo digita e manda Enter antes de a resposta chegar.
+  const bipado = aberto && !atualizando && termo ? autoPick?.(items, termo) : undefined;
+  useEffect(() => {
+    if (bipado) escolher(bipado, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bipado]);
+
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown" && items.length) {
+    // Lista fechada (Tab ate o campo, ou Esc): a tecla abre em vez de escolher
+    // as cegas um item que nao esta na tela.
+    if (!aberto && (e.key === "ArrowDown" || e.key === "Enter")) {
       e.preventDefault();
       setAberto(true);
+    } else if (e.key === "ArrowDown" && items.length) {
+      e.preventDefault();
       setActive((i) => (i + 1) % items.length);
     } else if (e.key === "ArrowUp" && items.length) {
       e.preventDefault();
@@ -127,11 +153,12 @@ export function SearchPicker<T extends { id: number }, V extends { id: number; n
 
   if (value) {
     return (
-      <div className="flex h-10 items-center gap-2 rounded-lg bg-muted px-3 text-sm">
+      <div className="flex h-10 items-center gap-2 rounded-md border border-input bg-muted/60 pr-2 pl-3 text-sm">
         <span className="min-w-0 flex-1 truncate font-medium" title={value.name}>
           {value.name}
         </span>
         <button
+          ref={trocarRef}
           type="button"
           className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-card hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
           aria-label={`${changeLabel} (${value.name})`}
@@ -172,8 +199,21 @@ export function SearchPicker<T extends { id: number }, V extends { id: number; n
             setQ(e.target.value);
             setAberto(true);
           }}
-          onFocus={() => setAberto(true)}
-          onBlur={() => setAberto(false)}
+          // Abre no clique e na digitacao, nao no foco: passar pelo campo com
+          // Tab, ou so abrir o dialogo, empurrava o formulario para baixo.
+          onClick={() => setAberto(true)}
+          onFocus={() => {
+            clearTimeout(fechar.current);
+            focarTrocar.current = false;
+          }}
+          onBlur={() => {
+            // Um instante depois, nunca durante o blur: a lista saindo da tela
+            // com o foco "no ar" fazia o Radix puxa-lo de volta pro dialogo, e
+            // o Tab nunca chegava ao campo seguinte. A espera tambem segura o
+            // layout ate o fim do clique num botao abaixo da lista.
+            clearTimeout(fechar.current);
+            fechar.current = setTimeout(() => setAberto(false), 160);
+          }}
           onKeyDown={onKeyDown}
         />
         {mostrarPainel && atualizando ? (
@@ -187,6 +227,9 @@ export function SearchPicker<T extends { id: number }, V extends { id: number; n
           className="mt-1 overflow-hidden rounded-lg border border-border bg-card"
           role="presentation"
           onMouseDown={(e) => e.preventDefault()}
+          // O campo costuma vir dentro de um <label>: sem isto, o clique na
+          // opcao repercutia no campo e reabria a lista recem-fechada.
+          onClick={(e) => e.preventDefault()}
         >
           {result.isError ? (
             <p className="flex items-center gap-2 px-3 py-2.5 text-sm text-destructive" role="alert">

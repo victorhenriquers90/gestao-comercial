@@ -4,7 +4,7 @@ import { batchStatus } from "@/lib/card-settlement";
 import { dump, type Row } from "@/lib/json";
 import { assertCan } from "@/lib/permissions";
 import { num } from "@/lib/utils";
-import { assertStoreOptional, audit, requireTenant } from "./context";
+import { audit, requireTenant, scopeStore } from "./context";
 import { ymdLocal } from "@/lib/local-date";
 
 /**
@@ -21,7 +21,7 @@ export const listCardSettlementsFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.read");
-    await assertStoreOptional(sql, tenant, data.storeId);
+    const storeId = scopeStore(tenant, data.storeId);
 
     const rows = await sql.query<Row>(
       `select ar.due_date,
@@ -39,7 +39,7 @@ export const listCardSettlementsFn = createServerFn({ method: "POST" })
           and ($2::int is null or ar.store_id = $2)
         group by ar.due_date
         order by ar.due_date asc`,
-      [tenant.companyId, data.storeId ?? null],
+      [tenant.companyId, storeId],
     );
 
     const hoje = ymdLocal();
@@ -89,6 +89,7 @@ export const settleCardBatchFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.write");
+    const storeId = scopeStore(tenant, data.storeId);
 
     const dia = String(data.dueDate).slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) throw new Error("Data de liquidação inválida.");
@@ -108,7 +109,7 @@ export const settleCardBatchFn = createServerFn({ method: "POST" })
            and ar.origin = 'cartao' and ar.due_date = ${dia}::date
            and ar.status in ('pendente', 'parcial')
            and (ar.amount - ar.received_amount) > 0
-           and (${data.storeId ?? null}::int is null or ar.store_id = ${data.storeId ?? null})
+           and (${storeId}::int is null or ar.store_id = ${storeId})
          for update
       `;
       if (!alvo.length) throw new Error("Nenhuma parcela em aberto nesta data.");

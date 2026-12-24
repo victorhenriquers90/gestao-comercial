@@ -1,3 +1,5 @@
+import { formatRate } from "./format.ts";
+
 export const TAX_REGIMES = ["none", "clt", "autonomo", "mei", "pj"] as const;
 export type TaxRegime = (typeof TAX_REGIMES)[number];
 
@@ -122,11 +124,11 @@ export function issSellerHint(
   const raw = regime ?? "none";
   if (raw === "mei") {
     return sellerIss != null && Number(sellerIss) > 0
-      ? `ISS ${clampIss(sellerIss)}% próprio`
+      ? `ISS ${formatRate(clampIss(sellerIss))} próprio`
       : "DAS, sem ISS na fonte";
   }
   if (raw === "autonomo" || raw === "pj") {
-    return sellerIss != null ? `ISS ${clampIss(sellerIss)}%` : `ISS ${clampIss(companyIss)}% loja`;
+    return sellerIss != null ? `ISS ${formatRate(clampIss(sellerIss))}` : `ISS ${formatRate(clampIss(companyIss))} loja`;
   }
   return "Sem ISS";
 }
@@ -258,7 +260,7 @@ export function computeNetCommission(input: {
     if (iss > 0) {
       lines.push({
         key: "iss",
-        label: `ISS ${p.issRate}%`,
+        label: `ISS ${formatRate(p.issRate)}`,
         amount: iss,
         note: "Retenção municipal configurada para este MEI.",
       });
@@ -304,7 +306,7 @@ export function computeNetCommission(input: {
     if (iss > 0) {
       lines.push({
         key: "iss",
-        label: `ISS ${p.issRate}%`,
+        label: `ISS ${formatRate(p.issRate)}`,
         amount: iss,
         note: "ISS municipal retido na fonte.",
       });
@@ -394,7 +396,7 @@ export function computeNetCommission(input: {
   if (iss > 0) {
     lines.push({
       key: "iss",
-      label: `ISS ${p.issRate}%`,
+      label: `ISS ${formatRate(p.issRate)}`,
       amount: iss,
       note: "ISS municipal retido na fonte.",
     });

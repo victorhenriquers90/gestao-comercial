@@ -3,19 +3,21 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { clickableRow, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
+import { CrmStageLabel } from "@/components/crm-stage";
 import { CustomerPanel } from "@/components/customer-panel";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useSearchId, useSearchParam } from "@/hooks/use-search-id";
 import { CRM_STAGE_LABELS, CRM_STAGES, isCrmStage, pageTitle, type CrmStage } from "@/lib/constants";
-import { formatBRL, formatDoc } from "@/lib/format";
+import { formatBRL, formatDoc, formatPhone } from "@/lib/format";
 import { parseBrDocument, maskCnpj, maskCpf } from "@/lib/document";
 import { can } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { listCustomersFn, saveCustomerFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
 
@@ -81,7 +83,8 @@ function ClientesPage() {
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
   const kpis = list.data?.kpis;
-  // O servidor manda total_bought nulo pra quem nao tem sales.store (caixa, pdv).
+  // O servidor manda total_bought e open_balance nulos pra quem nao tem
+  // sales.store (caixa, pdv); as duas colunas somem juntas.
   const veTotais = kpis?.totalBought != null;
   const paginaVazia = !list.isPlaceholderData && list.data != null && items.length === 0 && page > 0;
   const tenant = useQuery({ queryKey: ["tenant"], queryFn: () => getTenantFn() });
@@ -121,22 +124,23 @@ function ClientesPage() {
           {kpis.totalBought != null ? (
             <KpiCard label="Total comprado" value={formatBRL(kpis.totalBought)} tone="success" />
           ) : null}
-          <KpiCard
-            label="Em aberto"
-            value={formatBRL(kpis.openBalance)}
-            tone={kpis.openBalance ? "warning" : "default"}
-          />
-          <KpiCard label="Devedores" value={String(kpis.debtorCount)} />
+          {kpis.openBalance != null ? (
+            <KpiCard
+              label="Em aberto"
+              value={formatBRL(kpis.openBalance)}
+              tone={kpis.openBalance ? "warning" : "default"}
+            />
+          ) : null}
+          {kpis.debtorCount != null ? <KpiCard label="Devedores" value={String(kpis.debtorCount)} /> : null}
         </div>
       ) : null}
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Input
-          className="max-w-sm"
+      <Toolbar>
+        <SearchField
+          label="Buscar cliente por nome, documento ou telefone"
           placeholder="Nome, documento ou telefone"
-          aria-label="Buscar cliente por nome, documento ou telefone"
           value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
+          onChange={(v) => {
+            setQ(v);
             setPage(0);
           }}
         />
@@ -156,15 +160,15 @@ function ClientesPage() {
             </option>
           ))}
         </Select>
-      </div>
+      </Toolbar>
       {!items.length ? (
         // Busca/filtro sem resultado nao e "nenhum cliente cadastrado".
         termo || etapa ? (
           <EmptyState
             title={
               termo
-                ? `Nenhum cliente encontrado para “${termo}”${etapa ? ` na etapa ${CRM_STAGE_LABELS[etapa]}` : ""}.`
-                : `Nenhum cliente na etapa ${etapa ? CRM_STAGE_LABELS[etapa] : ""}.`
+                ? `Nenhum cliente encontrado para “${termo}”${etapa ? ` na etapa ${CRM_STAGE_LABELS[etapa]}` : ""}`
+                : `Nenhum cliente na etapa ${etapa ? CRM_STAGE_LABELS[etapa] : ""}`
             }
             description="Confira a grafia, busque pelo documento ou telefone, ou mude a etapa."
             action={
@@ -183,7 +187,7 @@ function ClientesPage() {
         ) : (
           <EmptyState
             icon={Users}
-            title="Você ainda não possui clientes cadastrados."
+            title="Nenhum cliente cadastrado"
             description="Cadastre o primeiro cliente para vender a prazo e usar o CRM."
             action={
               podeGerenciarClientes ? (
@@ -204,7 +208,9 @@ function ClientesPage() {
               {veTotais ? (
                 <Th className="col-num" sortKey="total_bought" sort={sort} onSort={onSort}>Total comprado</Th>
               ) : null}
-              <Th className="col-num" sortKey="open_balance" sort={sort} onSort={onSort}>Em aberto</Th>
+              {veTotais ? (
+                <Th className="col-num" sortKey="open_balance" sort={sort} onSort={onSort}>Em aberto</Th>
+              ) : null}
             </tr>
           }
         >
@@ -216,14 +222,12 @@ function ClientesPage() {
             >
               <Td className="font-medium">{c.name}</Td>
               <Td>{formatDoc(c.document)}</Td>
-              <Td>{c.phone ?? "—"}</Td>
+              <Td className="tabular">{c.phone ? formatPhone(c.phone) : "—"}</Td>
               <Td>
-                <Badge variant={statusBadgeVariant(c.crm_stage)}>
-                  {CRM_STAGE_LABELS[c.crm_stage as CrmStage] ?? c.crm_stage}
-                </Badge>
+                <CrmStageLabel stage={c.crm_stage} />
               </Td>
               {c.total_bought != null ? <Td className="tabular col-num">{formatBRL(c.total_bought)}</Td> : null}
-              <Td className="tabular col-num">{formatBRL(c.open_balance)}</Td>
+              {c.open_balance != null ? <Td className="tabular col-num">{formatBRL(c.open_balance)}</Td> : null}
             </tr>
           ))}
         </DataTable>
@@ -305,7 +309,7 @@ function ClientesPage() {
                   setOpen(false);
                   void qc.invalidateQueries({ queryKey: ["customers"] });
                 } catch (e) {
-                  toast.error(e instanceof Error ? e.message : "Falha");
+                  toast.error(mensagemDeErro(e));
                 } finally {
                   setSalvando(false);
                 }

@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 export function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
+      data-slot="card"
       className={cn(
         "rounded-xl border border-border bg-card text-card-foreground shadow-soft",
         className,
@@ -18,7 +19,7 @@ export function CardHeader({ className, ...props }: React.ComponentProps<"div">)
 }
 
 /**
- * Titulo do cartao. Usa `ed-title` (18px, Syne), nao `ed-label`.
+ * Titulo do cartao. Usa `ed-title` (17px, Syne), nao `ed-label`.
  *
  * Antes era o kicker de 11px maiusculo em cinza -- ou seja, o titulo do
  * cartao era menor e mais fraco que o conteudo de 14px logo abaixo dele.

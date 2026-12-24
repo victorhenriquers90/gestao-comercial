@@ -82,12 +82,19 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
 
+  /*
+    Uma linguagem de canto so. A escala antiga (8/12/16/24/32) punha botao
+    pequeno, botao, campo e cartao cada um num raio diferente, lado a lado na
+    mesma barra. Agora todo CONTROLE (botao, campo, seletor) usa 8px, o bloco
+    aninhado 10px, o cartao 14px e o dialogo 20px. O login mantem a escala
+    antiga (ver `.login-page`).
+  */
   --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
-  --radius-2xl: 32px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-2xl: 20px;
 
   /*
     --shadow-color, nao var(--foreground) direto: a formula original
@@ -106,7 +113,7 @@
   --shadow-pop: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent),
     0 16px 40px color-mix(in oklab, var(--shadow-color) 8%, transparent);
 
-  --kpi-min: 14rem;
+  --kpi-min: 10.5rem;
   --tile-min: 11rem;
   --board-min: 12rem;
 
@@ -126,11 +133,15 @@
 }
 
 :root {
+  /* Medidas da casca: barra do topo, menu e tudo que depende delas (PDV). */
+  --topbar-h: 3.5rem;
+  --sidebar-w: 15rem;
   --background: #f3f0e8;
   --foreground: #1a1916;
-  --card: #fbf9f4;
+  /* Mais claro que antes (#fbf9f4): o cartao quase sumia na pagina (1,08:1). */
+  --card: #fefdfa;
   --card-foreground: #1a1916;
-  --popover: #fffcf7;
+  --popover: #fefdfa;
   --popover-foreground: #1a1916;
   /*
     Pedido do usuario: trocar o verde da marca por um azul-marinho (cor em
@@ -167,7 +178,9 @@
   --destructive: #9f2d23;
   --destructive-foreground: #fbf6f4;
   --border: color-mix(in oklab, #1a1916 12%, transparent);
-  --input: color-mix(in oklab, #1a1916 14%, transparent);
+  /* Contorno do campo: 3,4:1 no cartao e 3,05:1 na pagina (minimo 3:1). Antes
+     o campo era um retangulo bege sem borda sobre a pagina bege, 1,08:1. */
+  --input: #8f897d;
   --ring: #132449;
   --success: #18603a;
   --success-foreground: #f3f8f5;
@@ -178,24 +191,30 @@
   --sidebar: #141c30;
   --sidebar-foreground: #eaeff3;
   --sidebar-accent: #1c294a;
-  /* 70%, nao 62%: o texto secundario do item ATIVO (fundo mais claro que a
-     sidebar) ficava em 5,4:1 -- passa no AA mas e justo pra 12-13px. Agora
-     6,6:1 no item ativo e 7,8:1 no fundo. */
-  --sidebar-muted: color-mix(in oklab, #eaeff3 70%, transparent);
-  /* 5, nao 3: todo grafico de barra "por categoria" (Comissoes, Mix de
-     produtos, Aging...) usava so chart-1 pra TODAS as barras -- uma unica
-     cor pintando categorias diferentes. Ciclo de 5 tons dentro da mesma
-     familia (azul-marinho/teal/dourado/terracota/azul-petroleo),
-     reaproveitado em relatorios.tsx pra colorir cada barra pela posicao.
-     So chart-1 girou com o resto da marca; chart-2..5 sao a paleta
-     categorica (ja tons distintos de proposito) e ficam como estavam. */
-  --chart-1: #132449;
-  --chart-2: #207976;
-  --chart-3: #916312;
-  --chart-4: #a54827;
-  --chart-5: #225f77;
-  --radius: 12px;
+  --sidebar-muted: color-mix(in oklab, #eaeff3 74%, transparent);
+  /* O azul claro da marca, para o que precisa saltar sobre o marinho. */
+  --sidebar-brand: #8db4ea;
+  /*
+    Cores de grafico, validadas por conta e nao no olho: faixa de
+    luminosidade, croma minimo, contraste com o cartao e distancia entre
+    vizinhas tambem para daltonico (pior par 11,3; o minimo e 8). A paleta
+    anterior dava 2,0 entre dourado e terracota. A ORDEM faz parte da
+    validacao: nao reordenar nem trocar uma cor sem refazer a conta.
+    `chart-1` e o azul da marca num tom que ainda se le como azul em linha
+    fina; o marinho puro (#132449) virava preto.
+  */
+  --chart-1: #385eaa;
+  --chart-2: #ae5528;
+  --chart-3: #159282;
+  --chart-4: #913641;
+  --chart-5: #ac7f03;
+  --radius: 8px;
   --shadow-color: var(--foreground);
+}
+
+/* Menu recolhido (hooks/use-sidebar.ts). */
+:root[data-menu="min"] {
+  --sidebar-w: 4rem;
 }
 
 .dark {
@@ -225,7 +244,7 @@
   --destructive: #e5968f;
   --destructive-foreground: #2a1210;
   --border: color-mix(in oklab, #edeae2 12%, transparent);
-  --input: color-mix(in oklab, #edeae2 16%, transparent);
+  --input: #716e65;
   --ring: #6d99d5;
   --success: #73ce99;
   --success-foreground: #102016;
@@ -236,12 +255,13 @@
   --sidebar: #101216;
   --sidebar-foreground: #eaeff3;
   --sidebar-accent: #1a233d;
-  --sidebar-muted: color-mix(in oklab, #eaeff3 70%, transparent);
-  --chart-1: #6d99d5;
-  --chart-2: #a1d9d1;
-  --chart-3: #e0bb7b;
-  --chart-4: #dd977e;
-  --chart-5: #8bbcd0;
+  --sidebar-muted: color-mix(in oklab, #eaeff3 74%, transparent);
+  /* Mesma ordem de matizes do claro, em degraus proprios para o fundo escuro. */
+  --chart-1: #6696de;
+  --chart-2: #d5755c;
+  --chart-3: #29b5a8;
+  --chart-4: #b25371;
+  --chart-5: #b58d20;
   /* Preto fixo, nao var(--foreground) (quase branco aqui) -- ver o
      comentario de --shadow-soft/--shadow-pop no @theme. */
   --shadow-color: #000000;
@@ -249,6 +269,16 @@
 
 .login-page {
   color-scheme: light;
+  /* O login tem linguagem propria (campos bem redondos, item 169): guarda a
+     escala de raio de antes, sem acompanhar a do sistema. */
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-2xl: 32px;
+  /* So o filete no topo do cartao usa cor de grafico (`.login-card::before`):
+     fica com o ambar de sempre, sem acompanhar a paleta dos graficos. */
+  --chart-1: #132449;
+  --chart-3: #916312;
   --background: #f3f0e8;
   --foreground: #1a1916;
   --card: #fbf9f4;
@@ -510,6 +540,9 @@
   h1, h2, h3 {
     text-wrap: balance;
     letter-spacing: -0.02em;
+    /* A Syne vem com algarismo "de texto": 0, 1 e 2 na altura da minuscula, 3
+       e 5 descendo da linha. "Venda no 1042" parecia desalinhada. */
+    font-variant-numeric: lining-nums;
   }
   p {
     text-wrap: pretty;
@@ -523,6 +556,19 @@
 @layer components {
   .data-table tbody tr {
     @apply border-b border-border transition-colors last:border-0 hover:bg-muted/50;
+  }
+  .data-table thead {
+    /* Opaco de proposito: o cabecalho gruda por cima das linhas. */
+    background: color-mix(in oklab, var(--color-muted) 55%, var(--color-card));
+  }
+
+  /*
+    Altura maxima da tabela = o que sobra da janela, nao 36rem fixos: em
+    monitor alto cabem mais linhas, e em 768px o rodape (Anterior/Proxima)
+    fica a vista sem rolar a pagina.
+  */
+  .table-box {
+    max-height: max(22rem, calc(100dvh - 17rem));
   }
 
   /*
@@ -570,6 +616,14 @@
     @apply whitespace-nowrap text-right;
   }
 
+  /* No celular a tabela rola para o lado; sem piso, "Ana Paula Costa" quebrava
+     em tres linhas e a linha triplicava de altura. */
+  @container main (max-width: 40rem) {
+    .data-table td:not(.tabular, .td-actions) {
+      min-width: 8.5rem;
+    }
+  }
+
   /* Highlight sweeping over the skeleton's muted base — reads as "loading"
      more clearly than a whole-block pulse, and doesn't dim the layout. */
   .skeleton-sweep {
@@ -584,112 +638,230 @@
     animation: skeleton-sweep 1.6s ease-in-out infinite;
   }
 
+  /* Dois nomes: `main` e a largura util de quem esta dentro (a coluna do
+     relatorio redefine), `pane` e sempre a da pagina. */
   .content-pane {
     container-type: inline-size;
-    container-name: main;
+    container-name: main pane;
+  }
+
+  /* RELATORIOS: indice ao lado, resultado na primeira tela. */
+  .report-layout {
+    display: grid;
+    gap: 1.5rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report-nav {
+    display: none;
+  }
+  .report-body {
+    container: main / inline-size;
+    min-width: 0;
+  }
+  .report-item {
+    display: block;
+    width: 100%;
+    height: 1.75rem;
+    border-radius: var(--radius-sm);
+    padding-inline: 0.625rem;
+    text-align: left;
+    font-size: 0.875rem;
+    color: var(--color-muted-foreground);
+    outline: none;
+  }
+  .report-item:hover {
+    background: color-mix(in oklab, var(--color-foreground) 6%, transparent);
+    color: var(--color-foreground);
+  }
+  .report-item:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--color-ring);
+  }
+  .report-item[aria-current] {
+    background: color-mix(in oklab, var(--color-primary) 12%, transparent);
+    font-weight: 500;
+    color: var(--color-foreground);
+  }
+  @container pane (min-width: 58rem) {
+    .report-layout {
+      grid-template-columns: 11.5rem minmax(0, 1fr);
+    }
+    .report-nav {
+      position: sticky;
+      top: calc(var(--topbar-h) + 1rem);
+      display: block;
+      max-height: calc(100dvh - var(--topbar-h) - 2rem);
+      align-self: start;
+      overflow-y: auto;
+    }
+    .report-pick {
+      display: none !important;
+    }
   }
 
   .page-pad {
     padding: clamp(1rem, 0.8rem + 1vw, 2rem);
   }
 
+  /*
+    FAIXA DE INDICADORES: um cartao elevado so, dividido por fios.
+
+    Cada KPI ja foi um cartao proprio, com 20px de respiro e 16px de vao:
+    quatro numeros gastavam 110px, cinco quebravam em duas linhas, e a tabela
+    comecava no meio da tela do caixa (1366x768). No mesmo cartao os numeros
+    se comparam de relance e a faixa cai para menos de 80px.
+
+    Os fios sao a sombra de cada celula (direita e embaixo), cortada pelo
+    `overflow: hidden` do cartao: em qualquer quebra de linha nao sobra fio
+    na borda. O subgrid alinha rotulo, valor e rodape entre as celulas.
+  */
   .kpi-grid {
     display: grid;
-    column-gap: 1rem;
-    row-gap: 1rem;
-    grid-auto-flow: row dense;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--kpi-min, 14rem)), 1fr));
-  }
-
-  .kpi-card {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    position: relative;
     overflow: hidden;
-    gap: var(--space-beat);
-    padding: 1.25rem;
-    /* `.page-enter` (no `app-main`) só dispara na troca de rota, e os KPIs
-       quase sempre terminam de carregar DEPOIS dela (esperam a query) --
-       na prática o cartão aparecia sem nenhuma transição, de uma vez, no
-       instante em que o skeleton vira conteúdo de verdade. Reaproveita o
-       mesmo keyframe/curva do `.page-enter` (não inventa um novo idioma de
-       movimento), só que disparado quando o PRÓPRIO cartão monta. Atraso
-       crescente por cartão (`nth-child`) faz a faixa entrar em cascata em
-       vez de piscar tudo de uma vez só; `prefers-reduced-motion` já zera a
-       duração pela regra global no fim deste arquivo. */
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-xl);
+    background: var(--color-card);
+    box-shadow: var(--shadow-soft);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--kpi-min, 10.5rem)), 1fr));
+    /* `.page-enter` so cobre a troca de rota; a faixa quase sempre chega
+       depois, quando a consulta termina. Mesma curva, disparada aqui. */
     animation: page-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
-  /*
-    Antes o KpiCard cancelava o Card inteiro (rounded-none/border-0/
-    bg-transparent/shadow-none), sobrando so uma linha embaixo -- lido pelo
-    usuario como "cru". Tirando a cancelacao (ver KpiCard em shared.tsx), o
-    Card de baixo ja da rounded-xl/border/bg-card/shadow-soft de volta; a
-    faixa de cor so marca os tons que ja existiam (success/warning/danger),
-    nao e um elemento novo por si.
-  */
-  .kpi-card-success::before,
-  .kpi-card-warning::before,
-  .kpi-card-danger::before {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 3px;
-  }
-  .kpi-card-success::before {
-    background: color-mix(in oklab, var(--color-success) 70%, transparent);
-  }
-  .kpi-card-warning::before {
-    background: color-mix(in oklab, var(--color-warning) 70%, transparent);
-  }
-  .kpi-card-danger::before {
-    background: color-mix(in oklab, var(--color-destructive) 70%, transparent);
+  /* Um numero so (Clientes, no perfil caixa) nao precisa da largura toda. */
+  .kpi-grid:has(> .kpi-card:only-child) {
+    width: fit-content;
+    min-width: min(100%, 14rem);
   }
 
-  .kpi-card:nth-child(2) { animation-delay: 30ms; }
-  .kpi-card:nth-child(3) { animation-delay: 60ms; }
-  .kpi-card:nth-child(4) { animation-delay: 90ms; }
-  .kpi-card:nth-child(5) { animation-delay: 120ms; }
-  .kpi-card:nth-child(6) { animation-delay: 150ms; }
-  .kpi-card:nth-child(n + 7) { animation-delay: 180ms; }
+  .kpi-card {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.875rem 1.125rem;
+    box-shadow:
+      1px 0 0 var(--color-border),
+      0 1px 0 var(--color-border);
+  }
 
   @supports (grid-template-rows: subgrid) {
-    .kpi-grid {
-      row-gap: var(--space-beat);
-      grid-auto-rows: auto auto auto auto;
-    }
     .kpi-card {
-      display: grid;
-      /* Mesmo motivo do .dash-list (ver comentario la embaixo): faixa
-         implicita `auto` estoura com conteudo que nao quebra. */
-      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: subgrid;
-      grid-row: span 4;
-      row-gap: var(--space-beat);
-      margin-block-end: calc(var(--space-beat) * 2 - 0.05rem);
+      grid-row: span 3;
+    }
+  }
+
+  .kpi-label {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+    font-weight: 500;
+    color: var(--color-muted-foreground);
+  }
+
+  /* No celular a celula tem 110px: o rotulo quebra em vez de cortar. */
+  @container (max-width: 30rem) {
+    .kpi-label > .truncate {
+      white-space: normal !important;
+      text-align: left;
     }
   }
 
   /*
-    FAIXA DE KPIs SEM CARTAO ORFAO.
-
-    O `auto-fit` acima nao sabe quantos cartoes existem: com 4 KPIs (quase
-    toda tela) ele da 3+1 entre 44 e 59rem -- "Canceladas" sozinho na
-    segunda linha --, e com os 8 do Dashboard da 3+3+2. Aqui a contagem de
-    filhos (`:has(> :nth-child(N):last-child)` = "tem exatamente N")
-    escolhe as colunas pela largura do container `main`. Essa largura JA
-    DESCONTA o `page-pad` (o padding e do proprio `.content-pane`), entao
-    e a largura da faixa: os degraus 29/44/59/74/89rem sao onde o `auto-fit`
-    passaria a 2/3/4/5/6 colunas de 14rem (`--kpi-min`). Nos sheets/dialogs
-    (portal, fora do `main`) vale o `auto-fit` de sempre.
-
-    Contagem impar fecha a ultima linha esticando os cartoes que sobram
-    (span em grade de 6/12 colunas) em vez de deixar um buraco. Ordem do
-    arquivo = ordem dos degraus: cada degrau reescreve o anterior com a
-    MESMA especificidade, entao nao reordenar.
+    O numero e a interface: Outfit, a mesma da tabela, com algarismo de altura
+    cheia. A Syne fica nos titulos -- nela "R$ 1.032,00" saia com o 0 e o 1 na
+    altura da minuscula. `data-len` (KpiCard) encolhe a faixa INTEIRA quando um
+    valor e comprido, para os numeros vizinhos nao ficarem em tamanhos
+    diferentes.
   */
-  @container main (min-width: 29rem) {
+  .kpi-value {
+    margin-top: 0.125rem;
+    font-family: var(--font-sans);
+    font-size: 1.5rem;
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    color: var(--color-foreground);
+  }
+  .kpi-grid:has(.kpi-value[data-len="m"]) .kpi-value {
+    font-size: 1.3125rem;
+  }
+  .kpi-grid:has(.kpi-value[data-len="l"]) .kpi-value {
+    font-size: 1.125rem;
+  }
+  .money-unit {
+    margin-inline-end: 0.2em;
+    font-size: 0.68em;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--color-muted-foreground);
+  }
+
+  /* Numero que leva a algum lugar: a celula inteira e o alvo. */
+  .kpi-card:has(.kpi-link) {
+    position: relative;
+    transition: background-color 150ms;
+  }
+  .kpi-card:has(.kpi-link:hover) {
+    background: color-mix(in oklab, var(--color-foreground) 4%, transparent);
+  }
+  .kpi-card.is-active {
+    background: var(--color-accent);
+  }
+  .kpi-link {
+    outline: none;
+  }
+  .kpi-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .kpi-link:focus-visible::after {
+    border-radius: var(--radius-md);
+    box-shadow: inset 0 0 0 2px var(--color-ring);
+  }
+  .kpi-card .kpi-label svg.kpi-go {
+    margin-left: auto;
+    color: var(--color-muted-foreground);
+  }
+
+  .kpi-foot {
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
+    color: var(--color-muted-foreground);
+  }
+
+  /* Cor so quando pede acao (valor + icone no rotulo, nunca so a cor). */
+  .kpi-card-warning :is(.kpi-label svg, .kpi-value, .kpi-value .money-unit) {
+    color: var(--color-warning);
+  }
+  .kpi-card-danger :is(.kpi-label svg, .kpi-value, .kpi-value .money-unit) {
+    color: var(--color-destructive);
+  }
+
+  /*
+    FAIXA SEM CELULA ORFA.
+
+    O `auto-fit` nao sabe quantos indicadores existem e deixa um sozinho na
+    segunda linha. A contagem de filhos (`:has(> :nth-child(N):last-child)` =
+    "tem exatamente N") escolhe as colunas pela largura do container `main`,
+    que ja desconta o `page-pad`. Dialog e portal, fora do `main`: quem poe
+    uma faixa la dentro marca o pai com `.kpi-scope`; sem ele vale o
+    `auto-fit`.
+
+    Contagem impar fecha a ultima linha esticando as celulas que sobram. Ordem
+    do arquivo = ordem dos degraus, todos com a MESMA especificidade: nao
+    reordenar.
+  */
+  .kpi-scope {
+    container: main / inline-size;
+  }
+
+  @container main (min-width: 20rem) {
     .kpi-grid:is(
       :has(> :nth-child(3):last-child),
       :has(> :nth-child(4):last-child),
@@ -709,7 +881,7 @@
     }
   }
 
-  @container main (min-width: 44rem) {
+  @container main (min-width: 34rem) {
     .kpi-grid:is(:has(> :nth-child(3):last-child), :has(> :nth-child(6):last-child)) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
@@ -727,7 +899,7 @@
     }
   }
 
-  @container main (min-width: 59rem) {
+  @container main (min-width: 44rem) {
     .kpi-grid:is(:has(> :nth-child(4):last-child), :has(> :nth-child(8):last-child)) {
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }
@@ -742,7 +914,7 @@
     }
   }
 
-  @container main (min-width: 74rem) {
+  @container main (min-width: 56rem) {
     .kpi-grid:has(> :nth-child(5):last-child) {
       grid-template-columns: repeat(5, minmax(0, 1fr));
     }
@@ -751,23 +923,34 @@
     }
   }
 
-  @container main (min-width: 89rem) {
+  @container main (min-width: 74rem) {
     .kpi-grid:has(> :nth-child(6):last-child) {
       grid-template-columns: repeat(6, minmax(0, 1fr));
     }
   }
 
   /*
-    KICKER. Rotulo pequeno e secundario: descricao do PageHeader, cabecalho
-    de tabela, rotulo de campo. NAO e titulo -- ver `.ed-title` abaixo.
+    ROTULO. Texto pequeno e secundario: cabecalho de tabela, rotulo de valor.
+    NAO e titulo -- ver `.ed-title` abaixo.
+
+    Era 12px em MAIUSCULA com letra espacada. Maiuscula apaga a silhueta da
+    palavra: numa tabela de oito colunas o olho lia letra por letra, e o
+    rotulo ocupava 25% mais largura que em caixa normal. 13px, sem
+    espacamento, com o mesmo contraste.
   */
   .ed-label {
     font-family: var(--font-sans);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 500;
+    color: var(--color-muted-foreground);
+  }
+
+  /* O login fica com o rotulo editorial de antes. */
+  .login-page .ed-label {
+    font-size: 0.75rem;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--color-muted-foreground);
   }
 
   /*
@@ -779,25 +962,20 @@
     olho lia o conteudo antes do nome do bloco, e o conjunto parecia
     inacabado -- era a causa principal da sensacao de "cru".
 
-    18px em Syne (a fonte de titulo do sistema, invariante 9 do HANDOFF) e
-    na cor do texto principal: nomeia o bloco sem competir com o h1 de 30px
+    17px em Syne (a fonte de titulo do sistema, invariante 9 do HANDOFF) e
+    na cor do texto principal: nomeia o bloco sem competir com o h1 de 24px
     da pagina. `text-wrap: balance` evita o titulo de duas palavras que
     quebra deixando uma sozinha na segunda linha.
   */
   .ed-title {
     font-family: var(--font-display);
-    font-size: 1.125rem;
+    font-size: 1.0625rem;
     font-weight: 600;
     letter-spacing: -0.01em;
-    line-height: 1.25;
+    line-height: 1.3;
+    font-variant-numeric: lining-nums;
     color: var(--color-foreground);
     text-wrap: balance;
-  }
-
-  .kpi-value {
-    font-size: clamp(1.5rem, 1.15rem + 1.2vw, 2.125rem);
-    line-height: 1.05;
-    letter-spacing: -0.02em;
   }
 
   .tile-grid {
@@ -869,9 +1047,11 @@
 
   .board-grid {
     display: grid;
-    gap: 0.75rem;
+    /* So entre colunas: as faixas (nome, total, cartoes) sao de um bloco so. */
+    gap: 0 0.75rem;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(12rem, 1fr);
+    /* 10rem: as seis etapas cabem num monitor de 1366px sem cortar a ultima. */
+    grid-auto-columns: minmax(10rem, 1fr);
     overflow-x: auto;
     padding-bottom: 0.25rem;
   }
@@ -941,54 +1121,204 @@
   .app-frame {
     display: grid;
     min-height: 100dvh;
-    grid-template-rows: 4rem minmax(0, 1fr);
+    grid-template-rows: var(--topbar-h) minmax(0, 1fr);
     grid-template-areas: "header" "main";
   }
 
+  @media (min-width: 768px) {
+    .app-frame.has-sidebar {
+      padding-left: var(--sidebar-w);
+    }
+  }
+
+  .app-sidebar {
+    width: var(--sidebar-w);
+  }
+
   /*
-    Brilho ambiente bem discreto atras do cabecalho -- o fundo chapado em
-    toda tela do sistema logado era o ultimo ponto "cru" apontado numa
-    revisao de design (2026-12-15), depois que KpiCard/skeleton ja tinham
-    sido corrigidos. So um radial-gradient com a cor da marca bem diluida,
-    parado (nao acompanha scroll nem teclado), fixo no topo -- nao e um
-    elemento novo pra notar, e textura de fundo.
+    MENU QUE CABE NA TELA.
+
+    Sao ate 17 telas em 6 grupos. A 40px por item, so 12 apareciam num monitor
+    de 768px, e em Metas, Financeiro, Caixa, Relatorios e Configuracoes a
+    propria tela aberta ficava fora da vista. A altura do item agora sai da
+    conta: o que sobra da janela dividido pelos itens que o papel enxerga
+    (`--nav-items`/`--nav-groups`, sidebar.tsx), entre 26 e 36px. Em janela
+    muito baixa (768px de monitor com a moldura do navegador) o nome do grupo
+    vira um fio. No toque o item volta a 44px e a lista rola.
   */
-  .app-canvas {
-    background-image: radial-gradient(
-      ellipse 1100px 420px at 50% 0%,
-      color-mix(in oklab, var(--color-primary) 18%, transparent),
-      transparent 70%
+  .nav-brand {
+    display: flex;
+    height: var(--topbar-h);
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.625rem;
+    padding-inline: 1rem;
+    line-height: 1.15;
+  }
+
+  .nav-list {
+    --nav-group-h: 1.625rem;
+    --nav-h: clamp(
+      1.625rem,
+      calc(
+        (100dvh - var(--topbar-h) - 3.5rem - var(--nav-groups) * var(--nav-group-h)) / var(--nav-items) - 2px
+      ),
+      2.25rem
     );
-    background-repeat: no-repeat;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 0.5rem 0.5rem;
+    scrollbar-color: color-mix(in oklab, var(--sidebar-foreground) 24%, transparent) transparent;
+  }
+
+  .nav-group-label {
+    display: flex;
+    height: var(--nav-group-h);
+    align-items: flex-end;
+    padding: 0 0.625rem 0.1875rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    font-weight: 500;
+    color: color-mix(in oklab, var(--sidebar-foreground) 60%, transparent);
+  }
+
+  .nav-item {
+    position: relative;
+    display: flex;
+    height: var(--nav-h);
+    margin-bottom: 2px;
+    align-items: center;
+    gap: 0.625rem;
+    padding-inline: 0.625rem;
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
+    color: var(--sidebar-muted);
+    outline: none;
+    transition:
+      background-color 150ms,
+      color 150ms;
+  }
+  .nav-item:hover {
+    background: color-mix(in oklab, var(--sidebar-foreground) 7%, transparent);
+    color: var(--sidebar-foreground);
+  }
+  .nav-item:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--sidebar-brand);
+  }
+  .nav-item.is-active {
+    background: color-mix(in oklab, var(--sidebar-foreground) 13%, transparent);
+    font-weight: 500;
+    color: var(--sidebar-foreground);
+  }
+  .nav-item.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    height: 1.125rem;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--sidebar-brand);
+  }
+  .nav-item.is-active svg,
+  .nav-item.is-accent svg {
+    color: var(--sidebar-brand);
+  }
+  /* Vender e a tela que todo mundo abre: unico item com moldura propria.
+     Contorno, nao fundo: cheio, ele se confundia com o item ativo. */
+  .nav-item.is-accent:not(.is-active) {
+    border: 1px solid color-mix(in oklab, var(--sidebar-brand) 38%, transparent);
+    padding-inline: calc(0.625rem - 1px);
+    font-weight: 500;
+    color: var(--sidebar-foreground);
+  }
+  .nav-item.is-accent:not(.is-active):hover {
+    background: color-mix(in oklab, var(--sidebar-brand) 16%, transparent);
+  }
+
+  .nav-toggle {
+    display: flex;
+    height: 2.75rem;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.625rem;
+    border-top: 1px solid color-mix(in oklab, var(--sidebar-foreground) 10%, transparent);
+    padding-inline: 1.125rem;
+    font-size: 0.8125rem;
+    color: var(--sidebar-muted);
+    outline: none;
+  }
+  .nav-toggle:hover,
+  .nav-toggle:focus-visible {
+    background: color-mix(in oklab, var(--sidebar-foreground) 7%, transparent);
+    color: var(--sidebar-foreground);
+  }
+
+  @media (max-height: 740px) {
+    .nav-list:not(.is-touch) {
+      --nav-group-h: 0.5625rem;
+    }
+    .nav-list:not(.is-touch) .nav-group-label {
+      font-size: 0;
+    }
+  }
+  .nav-list.is-min {
+    --nav-group-h: 0.5625rem;
+  }
+  .nav-list.is-min .nav-item {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  /* Sem nome, o grupo vira um fio (menos o primeiro). */
+  .nav-list.is-min .nav-group + .nav-group .nav-group-label::before {
+    content: "";
+    height: 1px;
+    flex: 1;
+    align-self: center;
+    background: color-mix(in oklab, var(--sidebar-foreground) 14%, transparent);
+  }
+  @media (max-height: 740px) {
+    .nav-list:not(.is-touch) .nav-group + .nav-group .nav-group-label::before {
+      content: "";
+      height: 1px;
+      flex: 1;
+      align-self: center;
+      background: color-mix(in oklab, var(--sidebar-foreground) 14%, transparent);
+    }
+  }
+  .nav-list.is-touch {
+    --nav-h: 2.75rem;
+    --nav-group-h: 2rem;
+  }
+  @media (pointer: coarse) {
+    .nav-list {
+      --nav-h: 2.75rem;
+    }
   }
 
   /* PDV tablet: sem `<header>` nenhum (app-shell.tsx, isPdvTablet) -- sem
-     isto a linha de 4rem continuava reservada no grid mesmo vazia, e
-     `.app-main` (sizado pro resto, 1fr) sobrava 4rem curto da tela real,
-     gerando scroll por 64px que não deveria existir. */
+     isto a linha do topo continuava reservada no grid mesmo vazia, e
+     `.app-main` (sizado pro resto, 1fr) sobrava curto da tela real,
+     gerando scroll que não deveria existir. */
   .app-frame.is-headerless {
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "main";
   }
 
   /*
-    Fundo OPACO (o brilho ambiente vai composto por cima de uma cor solida),
-    sem `backdrop-filter`. O cabecalho era `bg-background/85 backdrop-blur`:
-    no Chrome do Windows, texto sobre camada translucida/com backdrop-filter
-    perde o ClearType e sai em escala de cinza -- as letras do topo (busca,
-    loja, usuario) ficavam visivelmente mais borradas que o resto da tela.
-    `fixed` alinha o brilho com o do `.app-canvas` no topo da pagina.
+    Cabecalho opaco, na cor do cartao, com um fio embaixo. O brilho radial que
+    havia aqui e no fundo da pagina lia como uma mancha cinza atras do titulo;
+    a profundidade agora vem da estrutura (menu marinho, barra clara, pagina,
+    cartoes). Sem `backdrop-filter`: no Chrome do Windows texto sobre camada
+    translucida perde o ClearType e sai borrado.
   */
   .app-header {
     grid-area: header;
-    background:
-      radial-gradient(
-          ellipse 1100px 420px at 50% 0%,
-          color-mix(in oklab, var(--color-primary) 18%, transparent),
-          transparent 70%
-        )
-        no-repeat fixed,
-      var(--color-background);
+    height: var(--topbar-h);
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-card);
+    /* Mesma margem do `.page-pad`: a busca nasce alinhada ao titulo. */
+    padding-inline: clamp(1rem, 0.8rem + 1vw, 2rem);
   }
 
   .app-main {
@@ -1020,6 +1350,14 @@
     gap: 0.75rem;
     container-type: inline-size;
     container-name: topbar;
+  }
+
+  /* Com o menu ao lado nao ha nada a esquerda da busca (app-shell.tsx). */
+  @media (min-width: 768px) {
+    .has-sidebar > .topbar {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "search end";
+    }
   }
 
   .topbar-start {
@@ -1106,6 +1444,27 @@
       "monthly";
   }
 
+  /* Quem nao tem finance.read nao recebe "Folha e retencoes", e a vaga dela
+     ficava aberta no meio do painel do vendedor. Os mais vendidos ocupam. */
+  .dash-stage:not(:has(> .dash-folha)) {
+    grid-template-rows:
+      [kpis] auto
+      [viz] minmax(14rem, 18rem)
+      [lists] auto
+      [trend] auto
+      auto
+      auto
+      [monthly] minmax(14rem, 18rem);
+    grid-template-areas:
+      "kpis"
+      "chart"
+      "metas"
+      "products"
+      "sellers"
+      "stock"
+      "monthly";
+  }
+
   .dash-kpis { grid-area: kpis; min-width: 0; }
   .dash-chart { grid-area: chart; min-width: 0; }
   .dash-metas { grid-area: metas; min-width: 0; }
@@ -1158,6 +1517,23 @@
     min-height: 0;
   }
 
+  /*
+    Caixa que rola por dentro: a sombra na borda so aparece quando ha conteudo
+    escondido daquele lado. Os dois primeiros fundos rolam JUNTO com o
+    conteudo (`local`) e cobrem a sombra quando a lista chega ao fim.
+  */
+  .scroll-hint {
+    border-radius: inherit;
+    --sombra: color-mix(in oklab, var(--color-foreground) 14%, transparent);
+    background:
+      linear-gradient(var(--color-card) 40%, transparent) top / 100% 2rem,
+      linear-gradient(transparent, var(--color-card) 60%) bottom / 100% 2rem,
+      linear-gradient(var(--sombra), transparent) top / 100% 0.625rem,
+      linear-gradient(transparent, var(--sombra)) bottom / 100% 0.625rem;
+    background-attachment: local, local, scroll, scroll;
+    background-repeat: no-repeat;
+  }
+
   .dash-list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -1182,6 +1558,20 @@
         "sellers stock"
         "monthly monthly";
     }
+    .dash-stage:not(:has(> .dash-folha)) {
+      grid-template-rows:
+        [kpis] auto
+        [viz] minmax(16rem, 22rem)
+        [lists] auto
+        [trend] auto
+        [monthly] minmax(16rem, 22rem);
+      grid-template-areas:
+        "kpis kpis"
+        "chart metas"
+        "products products"
+        "sellers stock"
+        "monthly monthly";
+    }
   }
 
   @container main (min-width: 60rem) {
@@ -1198,6 +1588,20 @@
         "chart chart metas metas"
         "folha products sellers stock"
         "folha products sellers stock"
+        "monthly monthly monthly monthly";
+    }
+    .dash-stage:not(:has(> .dash-folha)) {
+      grid-template-rows:
+        [kpis] auto
+        [viz] minmax(18rem, 22rem)
+        [lists-head] auto
+        [lists-body] minmax(11rem, auto)
+        [trend] minmax(13rem, 16rem);
+      grid-template-areas:
+        "kpis kpis kpis kpis"
+        "chart chart metas metas"
+        "products products sellers stock"
+        "products products sellers stock"
         "monthly monthly monthly monthly";
     }
     @supports (grid-template-rows: subgrid) {
@@ -1268,7 +1672,7 @@
   */
   .pdv-stage {
     display: grid;
-    min-height: calc(100dvh - 4rem);
+    min-height: calc(100dvh - var(--topbar-h));
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1297,7 +1701,7 @@
       /* height fixo (nao min-height): sem isso a grade cresce pra caber
          todo o conteudo e a pagina inteira rola, em vez de so a tabela de
          itens rolar por dentro. */
-      height: calc(100dvh - 4rem);
+      height: calc(100dvh - var(--topbar-h));
       overflow: hidden;
       grid-template-columns: minmax(0, 1fr) clamp(20rem, 27vw, 24rem);
     }
@@ -1468,10 +1872,8 @@
     padding: 0 0.75rem;
     border-bottom: 1px solid var(--color-border);
     background: var(--color-card);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     white-space: nowrap;
     color: var(--color-muted-foreground);
   }
@@ -1903,7 +2305,7 @@
       /* !important: o componente traz `w-48` como utility, que vence esta
          camada -- sem isto a regra nunca valia (a do corte de 36rem, mais
          abaixo, nunca valeu pelo mesmo motivo). */
-      width: 9rem !important;
+      width: 11rem !important;
     }
   }
 
@@ -1916,7 +2318,7 @@
       display: none !important;
     }
     .store-picker {
-      width: 9rem;
+      width: 9rem !important;
     }
   }
 
@@ -1964,7 +2366,7 @@
          AREA dele como referencia, nao o cabecalho (media: 98px em vez de 358). */
       grid-area: auto;
       position: absolute !important;
-      inset-block-start: 0.75rem;
+      inset-block-start: 0.5rem;
       inset-inline: 1rem;
       width: auto !important;
       max-width: none !important;
@@ -2072,6 +2474,11 @@
 @page {
   margin: 0;
 }
+/* Relatorio tem mais de uma folha: com margem zero, a segunda comecava colada
+   na borda, onde a impressora nao imprime. */
+@page relatorio {
+  margin: 12mm 11mm;
+}
 
 @media print {
   /* Mesmo bug do commit "rotulos e botao do login ilegiveis", agora no
@@ -2088,9 +2495,9 @@
   :root.dark {
     --background: #f3f0e8;
     --foreground: #1a1916;
-    --card: #fbf9f4;
+    --card: #fefdfa;
     --card-foreground: #1a1916;
-    --popover: #fffcf7;
+    --popover: #fefdfa;
     --popover-foreground: #1a1916;
     --primary: #132449;
     --primary-foreground: #f4f7f5;
@@ -2103,7 +2510,7 @@
     --destructive: #9f2d23;
     --destructive-foreground: #fbf6f4;
     --border: color-mix(in oklab, #1a1916 12%, transparent);
-    --input: color-mix(in oklab, #1a1916 14%, transparent);
+    --input: #8f897d;
     --ring: #132449;
     --success: #18603a;
     --success-foreground: #f3f8f5;
@@ -2111,11 +2518,11 @@
     --warning-foreground: #fbf6ee;
     --info: #1c5869;
     --info-foreground: #f3f8f8;
-    --chart-1: #132449;
-    --chart-2: #207976;
-    --chart-3: #916312;
-    --chart-4: #a54827;
-    --chart-5: #225f77;
+    --chart-1: #385eaa;
+    --chart-2: #ae5528;
+    --chart-3: #159282;
+    --chart-4: #913641;
+    --chart-5: #ac7f03;
     --color-background: var(--background);
     --color-foreground: var(--foreground);
     --color-card: var(--card);
@@ -2154,74 +2561,89 @@
     background: white !important;
     color: black !important;
   }
+  /*
+    PECA IMPRESSA: cupom, recibo de comissao, etiqueta, fechamento de caixa e
+    relatorio. No papel so existe ela: some tudo que nao e a peca, nao esta
+    dentro dela nem a contem.
+
+    Antes o resto da tela ficava invisivel, mas ocupando lugar. O cupom de 80mm
+    comecava 10cm abaixo, perdia o ultimo digito dos valores e puxava folha em
+    branco; a etiqueta saia sem o codigo de barras, cortada pela altura do
+    dialogo; e varios recibos de comissao saiam um por cima do outro.
+  */
+  body:has(.receipt-sheet, .tags-sheet, .closure-sheet)
+    *:not(
+      .receipt-sheet, .receipt-sheet *,
+      .tags-sheet, .tags-sheet *,
+      .closure-sheet, .closure-sheet *,
+      :has(.receipt-sheet, .tags-sheet, .closure-sheet)
+    ),
+  body:not(:has(.receipt-sheet, .tags-sheet, .closure-sheet)):has(.report-sheet)
+    *:not(.report-sheet, .report-sheet *, :has(.report-sheet)) {
+    display: none !important;
+  }
+  /* O dialogo que abriga a peca deixa de ser caixa: nao posiciona nem corta. */
+  [role="dialog"]:has(.receipt-sheet, .tags-sheet) {
+    display: contents;
+  }
+  .page-pad:has(.closure-sheet, .report-sheet) {
+    padding: 0;
+  }
   .receipt-sheet,
-  .receipt-sheet * {
-    visibility: visible !important;
-  }
-  body:has(.receipt-sheet) * {
-    visibility: hidden;
-  }
-  body:has(.receipt-sheet) .receipt-sheet,
-  body:has(.receipt-sheet) .receipt-sheet * {
-    visibility: visible;
+  .closure-sheet {
+    margin: 0;
+    border: none !important;
+    box-shadow: none !important;
   }
   .receipt-sheet {
-    position: absolute;
-    left: 0;
-    top: 0;
     width: 80mm;
-    box-shadow: none !important;
-    border: none !important;
+  }
+  /* Um recibo por folha (ou por corte, na bobina). */
+  div:has(> .receipt-sheet) ~ div:has(> .receipt-sheet) {
+    break-before: page;
+  }
+  .tags-sheet > * {
+    break-inside: avoid;
+  }
+  /* A folha A4 tem 794px, acima do corte de 768px: o recuo do menu e a linha
+     da barra do topo continuavam valendo e comiam um terco do papel. */
+  .app-frame.has-sidebar {
+    display: block;
+    min-height: 0;
+    padding-left: 0;
+  }
+  .report-sheet {
+    page: relatorio;
+  }
+  .report-layout {
+    display: block;
+  }
+  .report-body {
+    container-type: normal;
   }
   .report-sheet table {
     min-width: 0 !important;
   }
+  .report-sheet .data-table td {
+    min-width: 0;
+  }
+  .report-sheet tr {
+    break-inside: avoid;
+  }
+  /* O grafico foi desenhado para a largura da tela; no papel ele encolhe na
+     proporcao, sem sobrar espaco em cima e embaixo. */
+  .report-sheet :is(.recharts-responsive-container, .recharts-wrapper, .recharts-surface) {
+    height: auto !important;
+    max-width: 100% !important;
+  }
   .report-sheet .overflow-x-auto {
     overflow: visible !important;
   }
-  .tags-sheet,
-  .tags-sheet * {
-    visibility: visible !important;
-  }
-  body:has(.tags-sheet) * {
-    visibility: hidden;
-  }
-  body:has(.tags-sheet) .tags-sheet,
-  body:has(.tags-sheet) .tags-sheet * {
-    visibility: visible;
-  }
-  .tags-sheet {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-  }
-  /*
-    "Imprimir fechamento" (caixa.tsx) chamava window.print() sem nenhum
-    isolamento -- ao contrario do recibo/etiqueta, essa tela tem MUITO
-    conteudo nao relacionado ao redor (abrir caixa, historico de
-    movimentacoes, fechamentos recentes), entao esconder so a propria
-    chrome do app (sidebar/topbar, que ja usam .no-print) nao bastava.
-    Mesmo truque de visibility do .receipt-sheet/.tags-sheet acima,
-    isolando so o cartao do resultado do fechamento.
-  */
-  .closure-sheet,
-  .closure-sheet * {
-    visibility: visible !important;
-  }
-  body:has(.closure-sheet) * {
-    visibility: hidden;
-  }
-  body:has(.closure-sheet) .closure-sheet,
-  body:has(.closure-sheet) .closure-sheet * {
-    visibility: visible;
-  }
-  .closure-sheet {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
+  /* A caixa de rolagem da tabela (altura maxima) nao existe no papel: sem
+     isto o relatorio impresso saia cortado depois de ~14 linhas. */
+  .table-box {
+    max-height: none !important;
+    overflow: visible !important;
     box-shadow: none !important;
-    border: none !important;
   }
 }

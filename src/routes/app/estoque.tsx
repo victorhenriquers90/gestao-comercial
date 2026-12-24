@@ -9,12 +9,15 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, QueryError, Td, TdActions, Th, ThActions, toggleSort, type SortState } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { StockCountPanel } from "@/components/stock-count-panel";
 import { useDebounced } from "@/hooks/use-debounced";
+import { useSearchParam } from "@/hooks/use-search-id";
 import { useSelection } from "@/hooks/use-selection";
 import { STOCK_TYPE_LABELS, pageTitle } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatQty } from "@/lib/format";
+import { mensagemDeErro } from "@/lib/run-action";
 import { adjustStockFn, listMovementsFn, listStockFn, transferStockFn } from "@/lib/server/catalog";
 import { getTenantFn } from "@/lib/server/session";
 import { num } from "@/lib/utils";
@@ -32,7 +35,23 @@ function EstoquePage() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
   const [movPage, setMovPage] = useState(0);
+  const filtroDaUrl = useSearchParam("filtro");
   const [filter, setFilter] = useState<"all" | "low" | "zero" | "stale">("all");
+  // O painel e o sino apontam para ca com ?filtro=baixo. No efeito, e nao no
+  // valor inicial: o sino tambem e clicado com esta tela ja aberta.
+  useEffect(() => {
+    if (filtroDaUrl !== "baixo") return;
+    setFilter("low");
+    setAba("saldo");
+    setPage(0);
+  }, [filtroDaUrl]);
+  const [aba, setAba] = useState("saldo");
+  /** O indicador do topo filtra os saldos; clicar de novo tira o filtro. */
+  function filtrarPor(f: "low" | "zero") {
+    setFilter(aba === "saldo" && filter === f ? "all" : f);
+    setAba("saldo");
+    setPage(0);
+  }
   const [sort, setSort] = useState<SortState<"name" | "quantity" | "min_stock" | "cost">>({
     key: "name",
     dir: "asc",
@@ -122,29 +141,32 @@ function EstoquePage() {
             label="Abaixo do mínimo"
             value={String(kpis.lowCount)}
             tone={kpis.lowCount ? "warning" : "default"}
+            onClick={() => filtrarPor("low")}
+            active={aba === "saldo" && filter === "low"}
           />
           <KpiCard
             label="Zerados"
             value={String(kpis.zeroCount)}
             tone={kpis.zeroCount ? "danger" : "default"}
+            onClick={() => filtrarPor("zero")}
+            active={aba === "saldo" && filter === "zero"}
           />
         </div>
       ) : null}
-      <Tabs defaultValue="saldo">
+      <Tabs value={aba} onValueChange={setAba}>
         <TabsList>
           <TabsTrigger value="saldo">Saldos</TabsTrigger>
           <TabsTrigger value="mov">Movimentações</TabsTrigger>
           <TabsTrigger value="inv">Inventário</TabsTrigger>
         </TabsList>
         <TabsContent value="saldo">
-          <div className="mb-4 flex flex-wrap gap-2">
-            <Input
-              className="max-w-xs"
-              placeholder="Buscar"
-              aria-label="Buscar no estoque"
+          <Toolbar>
+            <SearchField
+              label="Buscar no estoque"
+              placeholder="Produto, SKU ou código"
               value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
+              onChange={(v) => {
+                setQ(v);
                 setPage(0);
               }}
             />
@@ -162,12 +184,12 @@ function EstoquePage() {
               <option value="zero">Zerados</option>
               <option value="stale">Sem giro (45 dias)</option>
             </Select>
-          </div>
+          </Toolbar>
           {!items.length ? (
             // Filtro ou busca sem resultado nao e "estoque vazio".
             termo || filter !== "all" ? (
               <EmptyState
-                title="Nenhum item neste filtro."
+                title="Nenhum item neste filtro"
                 description={
                   termo
                     ? `Nada encontrado para “${termo}” com o filtro escolhido.`
@@ -189,7 +211,7 @@ function EstoquePage() {
             ) : (
               <EmptyState
                 icon={Warehouse}
-                title="Nenhum item em estoque."
+                title="Nenhum item em estoque"
                 description="Cadastre produtos e dê entrada para ver os saldos."
                 action={
                   <Button asChild variant="outline">
@@ -208,7 +230,7 @@ function EstoquePage() {
                   <Th className="col-num" sortKey="quantity" sort={sort} onSort={onSort}>Qtd</Th>
                   <Th className="col-num" sortKey="min_stock" sort={sort} onSort={onSort}>Mínimo</Th>
                   <Th className="col-num" sortKey="cost" sort={sort} onSort={onSort}>Custo</Th>
-                  <Th></Th>
+                  <ThActions />
                 </tr>
               }
             >
@@ -230,11 +252,11 @@ function EstoquePage() {
                   </Td>
                   <Td className="tabular col-num">{formatQty(r.minStock)}</Td>
                   <Td className="tabular col-num">{formatBRL(r.cost)}</Td>
-                  <Td>
+                  <TdActions>
                     <Button size="sm" variant="outline" onClick={() => setAdj({ variantId: r.variantId, name: r.name })}>
                       Ajustar
                     </Button>
-                  </Td>
+                  </TdActions>
                 </tr>
               ))}
             </DataTable>
@@ -244,7 +266,7 @@ function EstoquePage() {
         </TabsContent>
         <TabsContent value="mov">
           {!movItems.length ? (
-            <EmptyState icon={Warehouse} title="Nenhuma movimentação ainda." description="Entradas, saídas, ajustes e transferências aparecem aqui." />
+            <EmptyState icon={Warehouse} title="Nenhuma movimentação ainda" description="Entradas, saídas, ajustes e transferências aparecem aqui." />
           ) : (
             <div className={moves.isPlaceholderData ? "opacity-60 transition-opacity" : undefined} aria-busy={moves.isPlaceholderData}>
               <DataTable
@@ -385,7 +407,7 @@ function EstoquePage() {
                 void qc.invalidateQueries({ queryKey: ["stock"] });
                 void qc.invalidateQueries({ queryKey: ["moves"] });
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Falha");
+                toast.error(mensagemDeErro(e));
               } finally {
                 setRegistrando(false);
               }

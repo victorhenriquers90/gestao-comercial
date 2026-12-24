@@ -11,7 +11,7 @@ export function Input({ className, type, ...props }: React.ComponentProps<"input
     <input
       type={type}
       className={cn(
-        "flex h-10 w-full rounded-lg border border-transparent bg-muted px-3 text-sm text-foreground shadow-none transition-colors placeholder:text-muted-foreground focus-visible:border-input focus-visible:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:ring-destructive/40",
+        "flex h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground transition-colors placeholder:text-muted-foreground hover:border-foreground/45 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60 aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:ring-destructive/40",
         className,
       )}
       {...props}
@@ -23,7 +23,7 @@ export function Textarea({ className, ...props }: React.ComponentProps<"textarea
   return (
     <textarea
       className={cn(
-        "flex min-h-24 w-full rounded-lg border border-transparent bg-muted px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-input focus-visible:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:ring-destructive/40",
+        "flex min-h-24 w-full rounded-md border border-input bg-card px-3 py-2 text-sm text-foreground transition-colors placeholder:text-muted-foreground hover:border-foreground/45 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60 aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:ring-destructive/40",
         className,
       )}
       {...props}
@@ -63,8 +63,10 @@ export function Field({
   error?: string;
 }) {
   return (
-    <label className={cn("grid gap-1.5", className)}>
-      <span className="ed-label">{label}</span>
+    // content-start: ao lado de um campo com texto de apoio, a linha da grade
+    // fica mais alta e a sobra ia para o rotulo, empurrando o campo 23px.
+    <label className={cn("grid content-start gap-1.5", className)}>
+      <span className="text-xs font-medium text-foreground">{label}</span>
       {children}
       {error ? <span className="text-xs text-destructive">{error}</span> : null}
     </label>

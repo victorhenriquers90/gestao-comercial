@@ -110,6 +110,15 @@ function toSql(run: Run, transaction: RunTransaction): Sql {
 }
 
 /**
+ * Fuso em que a loja vira o dia. O mesmo que server/middleware/timezone.ts
+ * fixa no processo Node: `current_date`, `sold_at::date` e `$1::date` sao
+ * resolvidos pela SESSAO do banco, e a Neon abre toda sessao em UTC. Sem isto,
+ * das 21h a meia-noite "Faturamento hoje" zerava e a venda da noite caia no
+ * dia seguinte em todo relatorio, mesmo com o processo Node no fuso certo.
+ */
+export const STORE_TIME_ZONE = "America/Sao_Paulo";
+
+/**
  * Embrulha um `Sql` ja resolvido (Neon ou PGlite) para que toda instrucao —
  * solta ou dentro de `.transaction()` — rode com `app.company_id` definido
  * na MESMA conexao da query real, via `set_config(..., true)` (escopo de
@@ -132,7 +141,10 @@ function toSql(run: Run, transaction: RunTransaction): Sql {
  */
 export function getTenantSql(sql: Sql, companyId: number): Sql {
   const scope = (tx: Sql) =>
-    tx.query(`select set_config('app.company_id', $1, true)`, [String(companyId)]);
+    tx.query(`select set_config('app.company_id', $1, true), set_config('TimeZone', $2, true)`, [
+      String(companyId),
+      STORE_TIME_ZONE,
+    ]);
   const run: Run = async <T>(text: string, params: unknown[]): Promise<T[]> =>
     sql.transaction((tx) => scope(tx).then(() => tx.query<T>(text, params)));
   const transaction: RunTransaction = async <T>(fn: (tx: Sql) => Promise<T>): Promise<T> =>
@@ -154,7 +166,17 @@ function createNeonSql(): Promise<Sql> {
     // com o numero de instancias ativas, nao só com `max`. Um valor baixo por
     // instancia deixa mais instancias caberem dentro do limite agregado do
     // plano antes de esgotar conexoes.
-    const pool = new Pool({ connectionString: databaseUrl, max: 5 });
+    const pool = new Pool({
+      connectionString: databaseUrl,
+      max: 5,
+      // O padrao espera PARA SEMPRE por uma conexao: com o banco fora, a
+      // requisicao ficava pendurada ate o limite da Vercel em vez de dar erro.
+      connectionTimeoutMillis: 10_000,
+    });
+    // Sem ouvinte, a queda de uma conexao OCIOSA (a Neon derruba ao suspender)
+    // vira excecao nao tratada e mata o processo no meio das outras
+    // requisicoes. O pool ja descarta a conexao morta sozinho.
+    pool.on("error", (err) => console.error("[db] conexao ociosa caiu:", err.message));
     const run: Run = async <T>(text: string, params: unknown[]) => {
       const res = await pool.query(text, params);
       return res.rows as T[];

@@ -65,7 +65,7 @@ export function NfceStatus({
         </p>
         <div className="flex gap-2">
           {autorizada && state.danfeUrl ? (
-            <Button asChild size="sm" variant="outline" className="rounded-sm">
+            <Button asChild size="sm" variant="outline" className="rounded-md">
               <a href={state.danfeUrl} target="_blank" rel="noreferrer">
                 <ExternalLink className="size-4" />
                 Abrir DANFE
@@ -73,7 +73,7 @@ export function NfceStatus({
             </Button>
           ) : null}
           {!autorizada ? (
-            <Button size="sm" variant="outline" className="rounded-sm" onClick={onRefresh} disabled={refreshing}>
+            <Button size="sm" variant="outline" className="rounded-md" onClick={onRefresh} disabled={refreshing}>
               <RefreshCw className="size-4" />
               {refreshing ? "Consultando…" : "Atualizar"}
             </Button>

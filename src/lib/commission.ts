@@ -1,4 +1,5 @@
 import { PAYMENT_METHODS } from "./constants.ts";
+import { formatRate } from "./format.ts";
 import { requireLine } from "./sanitize.ts";
 
 export const COMMISSION_KINDS = ["percent_sales", "percent_profit", "fixed_unit", "exclude"] as const;
@@ -349,8 +350,8 @@ function describeRule(
   if (!rule) {
     return {
       ruleId: null,
-      ruleName: `Padrão ${sellerPercent}%`,
-      reason: `Nenhuma regra específica — usa o percentual de ${sellerName || "vendedor"} (${sellerPercent}%).`,
+      ruleName: `Padrão ${formatRate(sellerPercent)}`,
+      reason: `Nenhuma regra específica — usa o percentual de ${sellerName || "vendedor"} (${formatRate(sellerPercent)}).`,
     };
   }
   if (rule.kind === "exclude") {
@@ -370,8 +371,8 @@ function describeRule(
     const scope = bits.length ? bits.join(" + ") : "geral";
     return {
       ruleId: rule.id,
-      ruleName: rule.name || `${hit?.percent ?? rule.percent}%`,
-      reason: `Regra de ${scope} · volume ${brl(volume)} atinge ${hit?.percent ?? rule.percent}%.`,
+      ruleName: rule.name || formatRate(hit?.percent ?? rule.percent),
+      reason: `Regra de ${scope} · volume ${brl(volume)} atinge ${formatRate(hit?.percent ?? rule.percent)}.`,
     };
   }
   const scope = bits.length ? bits.join(" + ") : "geral";
@@ -379,8 +380,8 @@ function describeRule(
     rule.kind === "percent_profit" ? "sobre o lucro" : rule.kind === "fixed_unit" ? "por unidade" : "sobre a venda";
   return {
     ruleId: rule.id,
-    ruleName: rule.name || `${rule.percent}%`,
-    reason: `Regra de ${scope} vence o padrão ${sellerPercent}% · ${base}.`,
+    ruleName: rule.name || formatRate(rule.percent),
+    reason: `Regra de ${scope} vence o padrão ${formatRate(sellerPercent)} · ${base}.`,
   };
 }
 
@@ -391,9 +392,9 @@ function volumeNote(rulesUsed: CommissionRule[], vol: CommissionVolume): string 
   const hit = pickTier(tiered.tiers, volume);
   if (!hit) return "";
   if (tiered.tierBasis === "month") {
-    return `No mês o vendedor já soma ${brl(vol.monthRevenue)} e esta venda leva a ${brl(volume)} → faixa ${hit.percent}%.`;
+    return `No mês o vendedor já soma ${brl(vol.monthRevenue)} e esta venda leva a ${brl(volume)} → faixa ${formatRate(hit.percent)}.`;
   }
-  return `Total desta venda ${brl(vol.saleTotal)} → faixa ${hit.percent}%.`;
+  return `Total desta venda ${brl(vol.saleTotal)} → faixa ${formatRate(hit.percent)}.`;
 }
 
 function reached(realized: number, saleTotal: number, goal: number): boolean {
@@ -522,7 +523,7 @@ export function computeCommission(input: {
     amount,
     percent,
     ruleId: uniqueIds.length === 1 ? (uniqueIds[0] ?? null) : null,
-    note: names.join(" · ") || `Padrão ${input.sellerPercent}%`,
+    note: names.join(" · ") || `Padrão ${formatRate(input.sellerPercent)}`,
     defaultAmount,
     lines: allLines,
     saleTotal,

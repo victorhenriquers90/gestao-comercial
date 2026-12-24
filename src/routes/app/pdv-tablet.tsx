@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LockKeyhole, Maximize2 } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { CustomerDialog } from "@/components/pdv/customer-dialog";
 import { DiscountDialog } from "@/components/pdv/discount-dialog";
@@ -128,19 +128,6 @@ function PdvTabletScreen() {
 
   return (
     <div className="pdvt-stage" onPointerDownCapture={isFullscreen ? undefined : enterFullscreen}>
-      {isFullscreen ? null : (
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="pdvt-fullscreen-btn"
-          onClick={enterFullscreen}
-          aria-label="Tela cheia"
-          title="Tela cheia"
-        >
-          <Maximize2 className="size-4" />
-        </Button>
-      )}
       <section className="pdvt-main" aria-label="Produtos da venda">
         <SaleBar
           itemCount={cart.length}
@@ -149,6 +136,7 @@ function PdvTabletScreen() {
           lastSale={lastSale ? { number: lastSale.number, total: lastSale.total } : null}
           onLastSale={() => setReceiptOpen(true)}
           onSignOut={handleSignOut}
+          onFullscreen={isFullscreen ? undefined : enterFullscreen}
         />
 
         {registerOpen === false && activeStore ? (
@@ -171,7 +159,7 @@ function PdvTabletScreen() {
                   R$
                 </span>
                 <Input
-                  className="h-12 w-36 rounded-sm pl-9 text-base tabular"
+                  className="h-12 w-36 rounded-md pl-9 text-base tabular"
                   inputMode="decimal"
                   placeholder="0,00"
                   value={openAmt}
@@ -179,7 +167,7 @@ function PdvTabletScreen() {
                 />
               </span>
             </label>
-            <Button type="submit" className="h-12 rounded-sm px-5 text-base" disabled={openingCaixa}>
+            <Button type="submit" className="h-12 rounded-md px-5 text-base" disabled={openingCaixa}>
               {openingCaixa ? "Abrindo…" : "Abrir caixa"}
             </Button>
           </form>

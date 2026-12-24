@@ -132,6 +132,19 @@ describe("fronteira de leitura por papel", () => {
     }
   });
 
+  /**
+   * listCustomersFn corta total comprado, ultima compra e saldo em aberto (KPIs,
+   * coluna, ordenacao e o filtro "com debito") de quem nao tem sales.store: o
+   * caixa e o pdv veem o cadastro pra vender, nao quem deve nem quanto. Se um
+   * dos dois ganhar sales.store, os numeros da loja inteira voltam pra eles.
+   */
+  it("caixa e pdv leem clientes mas nao os numeros da loja", () => {
+    for (const papel of ["caixa", "pdv"] as Role[]) {
+      assert.equal(can(papel, "customers.read"), true, papel);
+      assert.equal(can(papel, "sales.store"), false, papel);
+    }
+  });
+
   it("vendedor nao mexe em produto", () => {
     assert.equal(can("vendedor", "products.write"), false);
   });

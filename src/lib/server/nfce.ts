@@ -34,7 +34,7 @@ import {
   pendenciaText,
 } from "@/lib/nfce-cancel";
 import type { PaymentMethod } from "@/lib/constants";
-import { audit, requireTenant } from "./context";
+import { assertRecordStore, audit, requireTenant } from "./context";
 import { type Row } from "@/lib/json";
 
 const FOCUS_BASE_URL: Record<NfceEnv, string> = {
@@ -310,12 +310,26 @@ async function emitirNfce(sql: TenantSql["sql"], tenant: TenantSql["tenant"], sa
   return { ok: false, errors: [message] };
 }
 
+/** Nota de venda de outra loja: mesma trava de abrir e cancelar a venda. */
+async function assertSaleStore(
+  sql: TenantSql["sql"],
+  tenant: TenantSql["tenant"],
+  saleId: number,
+): Promise<void> {
+  const [sale] = await sql<{ store_id: number }>`
+    select store_id from sales where id = ${saleId} and company_id = ${tenant.companyId}
+  `;
+  if (!sale) throw new Error("Venda não encontrada.");
+  assertRecordStore(tenant, sale.store_id);
+}
+
 export const emitNfceFn = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((d: { saleId: number }) => d)
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "sales.write");
+    await assertSaleStore(sql, tenant, data.saleId);
     return emitirNfce(sql, tenant, data.saleId);
   });
 
@@ -392,6 +406,7 @@ export const refreshNfceStatusFn = createServerFn({ method: "POST" })
       `;
       if (!propria) throw new Error("Venda não encontrada.");
     }
+    await assertSaleStore(sql, tenant, data.saleId);
     return atualizarStatusNfce(sql, tenant, data.saleId);
   });
 
@@ -581,6 +596,7 @@ export const cancelNfceFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "pdv.cancel");
+    await assertSaleStore(sql, tenant, data.saleId);
     return cancelarNfce(sql, tenant, data.saleId, data.justificativa);
   });
 

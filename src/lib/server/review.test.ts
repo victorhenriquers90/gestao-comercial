@@ -1,0 +1,412 @@
+/**
+ * Regressoes da revisao de 2026-12: cada teste roda o handler REAL contra as
+ * migrations reais, com o papel do banco de producao (RLS vale) e sessao em
+ * UTC. Ver testing/harness.ts.
+ */
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { createHarness, type Harness, type ServerCall } from "./testing/harness.ts";
+
+type Mod = Record<string, ServerCall>;
+const num = (v: unknown) => Number(v);
+
+describe("servidor contra o banco de verdade", () => {
+  let h: Harness;
+  let com: Mod;
+  let fin: Mod;
+  let ses: Mod;
+  let ins: Mod;
+  let rep: Mod;
+  let C: number;
+  let L1: number;
+  let L2: number;
+  let seller: number;
+  let hoje: string;
+  let sku = 0;
+
+  async function produto(price = 50): Promise<number> {
+    sku += 1;
+    const [p] = await h.admin<{ id: number }>(
+      "insert into products (company_id, name, price, cost) values ($1, $2, $3, 1) returning id",
+      [C, `Produto ${sku}`, price],
+    );
+    const [v] = await h.admin<{ id: number }>(
+      "insert into product_variants (company_id, product_id) values ($1, $2) returning id",
+      [C, p!.id],
+    );
+    for (const loja of [L1, L2]) {
+      await h.admin(
+        "insert into inventories (company_id, store_id, variant_id, quantity) values ($1, $2, $3, 100)",
+        [C, loja, v!.id],
+      );
+    }
+    return v!.id;
+  }
+
+  type Venda = { loja?: number; pago: number; discount?: number; sellerId?: number; method?: string };
+  async function vender(itens: { v: number; q?: number }[], o: Venda, user = "dono") {
+    const sale = await com.checkoutFn!(user, {
+      storeId: o.loja ?? L1,
+      sellerId: o.sellerId,
+      discount: o.discount,
+      items: itens.map((i) => ({ variantId: i.v, quantity: i.q ?? 1, unitPrice: 50 })),
+      payments: [{ method: o.method ?? "dinheiro", amount: o.pago }],
+    });
+    const linhas = await h.admin<{ id: number }>(
+      "select id from sale_items where sale_id = $1 order by id",
+      [sale.id],
+    );
+    return { id: num(sale.id), itens: linhas.map((l) => l.id) };
+  }
+  const devolver = (saleId: number, saleItemId: number, quantity = 1) =>
+    com.createReturnFn!("dono", {
+      saleId,
+      kind: "parcial",
+      reason: "teste",
+      items: [{ saleItemId, quantity }],
+    });
+  const gaveta = async (loja = L1) => {
+    const r = await fin.revealExpectedCashFn!("dono", { storeId: loja });
+    return num(r.summary.cash.expectedCash);
+  };
+
+  before(async () => {
+    h = await createHarness();
+    await h.addUser("dono", "Dona Teste");
+    const ctx = await h.load("context");
+    const { tenant } = await ctx.requireTenant!("dono");
+    C = tenant.companyId;
+    L1 = tenant.stores[0].id;
+    [{ id: L2 }] = (await h.admin<{ id: number }>(
+      "insert into stores (company_id, name, code) values ($1, 'Filial', 'LJ02') returning id",
+      [C],
+    )) as [{ id: number }];
+    [{ id: seller }] = (await h.admin<{ id: number }>(
+      "insert into sellers (company_id, name, commission_pct) values ($1, 'Vend', 10) returning id",
+      [C],
+    )) as [{ id: number }];
+    [{ hoje }] = (await h.admin<{ hoje: string }>(
+      "select (now() at time zone 'America/Sao_Paulo')::date::text as hoje",
+    )) as [{ hoje: string }];
+    [com, fin, ses, ins, rep] = [
+      await h.load("commerce"),
+      await h.load("finance"),
+      await h.load("session"),
+      await h.load("insight"),
+      await h.load("reports"),
+    ];
+    await fin.openRegisterFn!("dono", { storeId: L1, amount: 0 });
+    await fin.openRegisterFn!("dono", { storeId: L2, amount: 0 });
+    await h.addMember(C, "ger1", "gerente", L1);
+    await h.addMember(C, "gerTodas", "gerente", null);
+    await h.addMember(C, "op", "pdv", L1);
+  });
+  after(() => h.close());
+
+  it("a sessao traz as lojas mesmo com RLS, e o fuso e o de Brasilia", async () => {
+    const t = await ses.getTenantFn!("gerTodas");
+    assert.deepEqual(t.stores.map((s: { id: number }) => s.id).sort(), [L1, L2].sort());
+    assert.equal(t.defaultStoreId, L1);
+    const { requireTenant } = await h.load("context");
+    const { sql } = await requireTenant!("dono");
+    assert.equal((await sql.query("show timezone"))[0].TimeZone, "America/Sao_Paulo");
+  });
+
+  it("venda das 23h conta no dia dela", async () => {
+    const s = await vender([{ v: await produto() }], { pago: 50, loja: L2 });
+    await h.admin("update sales set sold_at = ($1 || ' 23:00:00-03')::timestamptz where id = $2", [
+      hoje,
+      s.id,
+    ]);
+    const { items } = await com.listSalesFn!("dono", { storeId: L2, from: hoje, to: hoje });
+    assert.ok(items.some((i: { id: number }) => num(i.id) === s.id));
+  });
+
+  it("devolucao credita o que o cliente pagou, com o desconto do fechamento", async () => {
+    const s = await vender([{ v: await produto() }, { v: await produto() }], {
+      pago: 80,
+      discount: 20,
+    });
+    const antes = await gaveta();
+    const tela = await com.getSaleFn!("dono", { id: s.id });
+    assert.deepEqual(tela.items.map((i: { net_total: number }) => i.net_total), [40, 40]);
+    assert.equal((await devolver(s.id, s.itens[0]!)).total, 40);
+    assert.equal(antes - (await gaveta()), 40);
+    assert.equal((await devolver(s.id, s.itens[1]!)).total, 40);
+    assert.equal(antes - (await gaveta()), 80);
+  });
+
+  it("relatorio por produto fecha com o faturamento, com desconto e devolucao", async () => {
+    const s = await vender([{ v: await produto() }, { v: await produto() }], {
+      pago: 80,
+      discount: 20,
+    });
+    await devolver(s.id, s.itens[0]!);
+    const pedido = { from: hoje, to: hoje, storeId: L1 };
+    const porProduto = await rep.reportFn!("dono", { ...pedido, type: "produto" });
+    const dre = await rep.reportFn!("dono", { ...pedido, type: "dre" });
+    const soma = porProduto.rows.reduce((a: number, r: unknown[]) => a + num(r[2]), 0);
+    const liquida = num(dre.rows.find((r: unknown[]) => r[0] === "Receita líquida")[1]);
+    assert.ok(liquida > 0);
+    assert.ok(Math.abs(soma - liquida) < 0.01, `produto ${soma} x DRE ${liquida}`);
+  });
+
+  it("segunda devolucao parcial nao reduz a comissao duas vezes", async () => {
+    const s = await vender([{ v: await produto(), q: 4 }], { pago: 200, sellerId: seller });
+    const comissao = async () =>
+      num(
+        (
+          await h.admin<{ amount: string }>("select amount from commissions where sale_id = $1", [
+            s.id,
+          ])
+        )[0]!.amount,
+      );
+    assert.equal(await comissao(), 20);
+    await devolver(s.id, s.itens[0]!);
+    assert.equal(await comissao(), 15);
+    await devolver(s.id, s.itens[0]!);
+    assert.equal(await comissao(), 10);
+  });
+
+  it("recusa pagamento acima do total, desconto negativo e produto excluido", async () => {
+    const v = await produto();
+    await assert.rejects(vender([{ v }], { pago: 5000 }), /passa do total/);
+    await assert.rejects(vender([{ v }], { pago: 5000, method: "pix" }), /passa do total/);
+    await assert.rejects(vender([{ v }], { pago: 60, discount: -10 }), /Desconto inválido/);
+    await h.admin(
+      "update products set deleted_at = now() where id = (select product_id from product_variants where id = $1)",
+      [v],
+    );
+    await assert.rejects(vender([{ v }], { pago: 50 }), /não está mais no cadastro/);
+  });
+
+  it("troco continua valendo: nota de 100 numa venda de 50", async () => {
+    const antes = await gaveta();
+    const r = await com.checkoutFn!("dono", {
+      storeId: L1,
+      items: [{ variantId: await produto(), quantity: 1, unitPrice: 50 }],
+      payments: [{ method: "dinheiro", amount: 50, received: 100 }],
+    });
+    assert.equal(num(r.total), 50);
+    assert.equal((await gaveta()) - antes, 50);
+  });
+
+  it("fluxo de caixa desconta o dinheiro devolvido, e so uma vez", async () => {
+    const fluxo = async () => {
+      const f = await fin.cashflowFn!("dono", { storeId: L2, from: hoje, to: hoje });
+      return num(f.closing);
+    };
+    const base = await fluxo();
+    const s = await vender([{ v: await produto(), q: 2 }], { pago: 100, loja: L2 });
+    assert.equal((await fluxo()) - base, 100);
+    await devolver(s.id, s.itens[0]!);
+    assert.equal((await fluxo()) - base, 50);
+    await devolver(s.id, s.itens[0]!);
+    assert.equal((await fluxo()) - base, 0);
+  });
+
+  it("despesa gerada por comissao nao e cancelada sozinha", async () => {
+    const s = await vender([{ v: await produto() }], { pago: 50, sellerId: seller });
+    const [c] = await h.admin<{ id: number }>("select id from commissions where sale_id = $1", [
+      s.id,
+    ]);
+    await fin.payCommissionFn!("dono", { id: c!.id, storeId: L1 });
+    const [d] = await h.admin<{ id: number }>("select id from expenses order by id desc limit 1");
+    await assert.rejects(
+      fin.cancelExpenseFn!("dono", { id: d!.id, reason: "teste" }),
+      /pagamento de uma comissão/,
+    );
+  });
+
+  it("gerente preso a uma loja nao le nem mexe na outra", async () => {
+    const s = await vender([{ v: await produto() }], { pago: 50, loja: L2 });
+    const [conta] = await h.admin<{ id: number }>(
+      `insert into accounts_payable (company_id, store_id, description, due_date, amount, status, user_id)
+       values ($1, $2, 'Aluguel filial', $3, 900, 'pendente', 'dono') returning id`,
+      [C, L2, hoje],
+    );
+    const outra = /onde está cadastrado/;
+    const periodo = { from: hoje, to: hoje };
+    const barrados: [string, () => Promise<unknown>][] = [
+      ["listSales", () => com.listSalesFn!("ger1", { storeId: L2 })],
+      ["getSale", () => com.getSaleFn!("ger1", { id: s.id })],
+      ["cancelSale", () => com.cancelSaleFn!("ger1", { id: s.id, reason: "teste" })],
+      [
+        "createReturn",
+        () =>
+          com.createReturnFn!("ger1", {
+            saleId: s.id,
+            kind: "total",
+            reason: "teste",
+            items: [{ saleItemId: s.itens[0], quantity: 1 }],
+          }),
+      ],
+      ["cashflow", () => fin.cashflowFn!("ger1", { ...periodo, storeId: L2 })],
+      ["payables", () => fin.listPayablesFn!("ger1", { storeId: L2 })],
+      ["closures", () => fin.listCashClosuresFn!("ger1", { storeId: L2 })],
+      ["settle", () => fin.settlePayableFn!("ger1", { id: conta!.id, amount: 900, method: "pix" })],
+      ["cancelPayable", () => fin.cancelPayableFn!("ger1", { id: conta!.id, reason: "teste" })],
+    ];
+    for (const [nome, fn] of barrados) await assert.rejects(fn(), outra, nome);
+    const [venda] = await h.admin<{ status: string }>("select status from sales where id = $1", [
+      s.id,
+    ]);
+    assert.equal(venda!.status, "finalizada");
+
+    // Omitir a loja nao abre a empresa inteira.
+    const lista = await com.listSalesFn!("ger1", {});
+    assert.ok(lista.items.length > 0);
+    assert.ok(lista.items.every((i: { store_name: string }) => i.store_name !== "Filial"));
+    const dele = await ins.dashboardFn!("ger1", { period: "month" });
+    const loja1 = await ins.dashboardFn!("dono", { period: "month", storeId: L1 });
+    assert.equal(dele.revenue, loja1.revenue);
+    assert.equal((await fin.listPayablesFn!("ger1", {})).total, 0);
+
+    // Quem nao e preso a loja nenhuma continua vendo e agindo em tudo.
+    const todas = await com.listSalesFn!("gerTodas", {});
+    assert.ok(todas.items.some((i: { store_name: string }) => i.store_name === "Filial"));
+    await com.cancelSaleFn!("gerTodas", { id: s.id, reason: "teste" });
+  });
+
+  it("titulo lancado por quem e preso a uma loja nasce nela", async () => {
+    await fin.savePayableFn!("ger1", { description: "Luz", amount: 10, dueDate: hoje });
+    const { items } = await fin.listPayablesFn!("ger1", {});
+    assert.equal(num(items.find((i: { description: string }) => i.description === "Luz").store_id), L1);
+  });
+
+  it("o sino so mostra o que o papel pode abrir, e so da loja da pessoa", async () => {
+    const [cli] = await h.admin<{ id: number }>(
+      "insert into customers (company_id, name, kind) values ($1, 'Devedor', 'pf') returning id",
+      [C],
+    );
+    await h.admin(
+      `insert into accounts_receivable (company_id, store_id, customer_id, description, due_date, amount, status, origin, user_id)
+       values ($1, $2, $3, 'x', '2026-01-01', 777, 'pendente', 'crediario', 'dono')`,
+      [C, L2, cli!.id],
+    );
+    const titulos = async (u: string) =>
+      (await ses.listNotificationsFn!(u)).map((n: { title: string }) => n.title) as string[];
+    assert.ok((await titulos("dono")).includes("Cobrança em atraso"));
+    assert.ok((await titulos("dono")).some((t) => /cancelada/.test(t)));
+    assert.deepEqual(await titulos("op"), []);
+    const g = await titulos("ger1");
+    assert.ok(!g.includes("Cobrança em atraso"), "cobranca da filial");
+    assert.ok(!g.some((t) => /cancelada/.test(t)), "cancelamento da filial");
+    await assert.rejects(ses.markNotificationReadFn!("op", {}), /Sem permissão/);
+  });
+
+  it("estoque, compras, contagem e venda em espera respeitam a loja da pessoa", async () => {
+    const [cat, cont, cartao, nota] = [
+      await h.load("catalog"),
+      await h.load("stock-count"),
+      await h.load("card-settlement"),
+      await h.load("nfce"),
+    ];
+    const v = await produto();
+    const [{ product_id: productId }] = (await h.admin<{ product_id: number }>(
+      "select product_id from product_variants where id = $1",
+      [v],
+    )) as [{ product_id: number }];
+    const pedido = (storeId: number) => ({
+      storeId,
+      status: "enviado",
+      items: [{ variantId: v, productId, description: "x", quantity: 2, unitCost: 5 }],
+    });
+    const compra = await cat.savePurchaseFn!("dono", pedido(L2));
+    const contagem = await cont.openStockCountFn!("dono", { storeId: L2 });
+    const carrinho = JSON.stringify({ cart: [{ variantId: v, productId, qty: 1, lineDiscount: 0 }] });
+    const espera = await com.holdSaleFn!("dono", { storeId: L2, payloadJson: carrinho });
+    const meta = { name: "Meta filial", amount: 100, periodStart: hoje, periodEnd: hoje };
+    const alvo = await fin.saveTargetFn!("dono", { ...meta, storeId: L2 });
+    const venda = await vender([{ v }], { pago: 50, loja: L2 });
+
+    const barrados: [string, () => Promise<unknown>][] = [
+      ["listStock", () => cat.listStockFn!("ger1", { storeId: L2 })],
+      ["listMovements", () => cat.listMovementsFn!("ger1", { storeId: L2 })],
+      ["listPurchases", () => cat.listPurchasesFn!("ger1", { storeId: L2 })],
+      ["getPurchase", () => cat.getPurchaseFn!("ger1", { id: compra.id })],
+      ["editPurchase", () => cat.savePurchaseFn!("ger1", { ...pedido(L1), id: compra.id })],
+      ["receive", () => cat.receivePurchaseFn!("ger1", { id: compra.id })],
+      ["listCounts", () => cont.listStockCountsFn!("ger1", { storeId: L2 })],
+      ["getCount", () => cont.getStockCountFn!("ger1", { id: contagem.id })],
+      ["countItem", () => cont.saveCountItemFn!("ger1", { countId: contagem.id, variantId: v, counted: 1 })],
+      ["cancelCount", () => cont.cancelStockCountFn!("ger1", { id: contagem.id })],
+      ["applyCount", () => cont.applyStockCountFn!("ger1", { id: contagem.id })],
+      ["cards", () => cartao.listCardSettlementsFn!("ger1", { storeId: L2 })],
+      ["settleCards", () => cartao.settleCardBatchFn!("ger1", { dueDate: hoje, storeId: L2 })],
+      ["resumeHeld", () => com.resumeHeldFn!("ger1", { id: espera.id, storeId: L2 })],
+      ["emitNfce", () => nota.emitNfceFn!("ger1", { saleId: venda.id })],
+      ["editTarget", () => fin.saveTargetFn!("ger1", { ...meta, id: alvo.id, storeId: L1 })],
+      ["deleteTarget", () => fin.deleteTargetFn!("ger1", { id: alvo.id })],
+    ];
+    for (const [nome, fn] of barrados) {
+      await assert.rejects(fn(), /cadastrado|encontrado|inválida/, nome);
+    }
+    // Nada mudou na filial, nem o descarte "silencioso" da venda guardada.
+    await com.discardHeldFn!("ger1", { id: espera.id }).catch(() => undefined);
+    const [estado] = await h.admin<Record<string, unknown>>(
+      `select (select status from purchases where id = $1) as compra,
+              (select status from stock_counts where id = $2) as contagem,
+              (select count(*)::int from held_sales where id = $3) as espera,
+              (select count(*)::int from targets where id = $4 and deleted_at is null) as meta`,
+      [compra.id, contagem.id, espera.id, alvo.id],
+    );
+    assert.deepEqual(estado, { compra: "enviado", contagem: "aberto", espera: 1, meta: 1 });
+    const metas = await fin.listTargetsFn!("ger1");
+    assert.ok(!metas.some((m: { name: string }) => m.name === "Meta filial"));
+
+    // O mesmo gerente opera normalmente na loja dele.
+    const dele = await cat.savePurchaseFn!("ger1", pedido(L1));
+    await cat.receivePurchaseFn!("ger1", { id: dele.id });
+    const minhas = await cat.listPurchasesFn!("ger1", {});
+    assert.deepEqual(
+      minhas.items.map((i: { id: number }) => num(i.id)),
+      [num(dele.id)],
+    );
+  });
+
+  it("limite de credito barra a venda sem contar a divida para o PDV", async () => {
+    const [cli] = await h.admin<{ id: number }>(
+      "insert into customers (company_id, name, kind, credit_limit) values ($1, 'Fiado', 'pf', 30) returning id",
+      [C],
+    );
+    const venda = async () => ({
+      storeId: L1,
+      customerId: cli!.id,
+      items: [{ variantId: await produto(), quantity: 1, unitPrice: 50 }],
+      payments: [{ method: "crediario", amount: 50, installments: 1 }],
+    });
+    await assert.rejects(com.checkoutFn!("op", await venda()), (e: Error) => {
+      assert.match(e.message, /Chame o gerente/);
+      assert.doesNotMatch(e.message, /R\$/);
+      return true;
+    });
+    await assert.rejects(com.checkoutFn!("dono", await venda()), /R\$/);
+  });
+
+  it("ajuste de estoque grava saldo e auditoria; dados da empresa gravam juntos", async () => {
+    const cat = await h.load("catalog");
+    const v = await produto();
+    const r = await cat.adjustStockFn!("dono", {
+      storeId: L1,
+      variantId: v,
+      type: "ajuste",
+      quantity: -3,
+      note: "contagem",
+    });
+    assert.equal(r.next, 97);
+    const [log] = await h.admin<{ n: number }>(
+      "select count(*)::int as n from audit_logs where action = 'stock.adjust' and entity_id = $1::text",
+      [v],
+    );
+    assert.equal(log!.n, 1);
+
+    await ses.saveCompanyFn!("dono", { name: "Loja Nova", issRate: 3, printFooter: "Volte sempre" });
+    const [emp] = await h.admin<Record<string, unknown>>(
+      `select c.name, s.print_footer from companies c
+         join company_settings s on s.company_id = c.id where c.id = $1`,
+      [C],
+    );
+    assert.deepEqual(emp, { name: "Loja Nova", print_footer: "Volte sempre" });
+  });
+});

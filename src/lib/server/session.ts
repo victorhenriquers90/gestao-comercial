@@ -2,10 +2,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { CASH_DIFFERENCE_TOLERANCE, registerAgeLabel } from "@/lib/cash-count";
 import { APP_NAME } from "@/lib/constants";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, plural } from "@/lib/format";
 import { assertCan, can, isRole, type Role, DEFAULT_DISCOUNT_LIMIT } from "@/lib/permissions";
 import { num } from "@/lib/utils";
-import { assertStore, audit, requireTenant } from "./context";
+import { assertStore, audit, boundStoreId, requireTenant } from "./context";
 import { acceptInvite, findOpenInvite } from "./invite-gate";
 import { getSql } from "@/lib/db";
 import { hashInviteToken, inviteExpiry, newInviteToken } from "@/lib/invite";
@@ -97,6 +97,7 @@ export const globalSearchFn = createServerFn({ method: "POST" })
         )
       limit 4
     `;
+    const presa = boundStoreId(tenant);
     // Sem sales.store (caixa) so acha venda que ele mesmo registrou.
     const soPropriasVendas = can(tenant.role, "sales.store") ? null : tenant.userId;
     const sales = !podeVendas ? [] : await sql<{ id: number; number: number; total: string | number }>`
@@ -104,12 +105,14 @@ export const globalSearchFn = createServerFn({ method: "POST" })
       where company_id = ${tenant.companyId} and deleted_at is null
         and (cast(number as text) = ${q} or cast(id as text) = ${q})
         and (${soPropriasVendas}::text is null or user_id = ${soPropriasVendas})
+        and (${presa}::int is null or store_id = ${presa})
       limit 4
     `;
     const purchases = !podeCompras ? [] : await sql<{ id: number; number: number; total: string | number }>`
       select id, number, total from purchases
       where company_id = ${tenant.companyId} and deleted_at is null
         and (cast(number as text) = ${q} or cast(id as text) = ${q})
+        and (${presa}::int is null or store_id = ${presa})
       limit 3
     `;
     return [
@@ -155,17 +158,31 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const { sql, tenant } = await requireTenant(context.userId);
-    const low = await sql<{ n: number }>`
+    /*
+      Cada aviso so sai pra quem pode abrir a tela dele. Sem isto o sino era um
+      caminho de leitura sem permissao: o operador de PDV recebia o total em
+      atraso dos clientes e as vendas canceladas pelos colegas. Quem e preso a
+      uma loja (`presa`) so recebe o que e dela.
+    */
+    const presa = boundStoreId(tenant);
+    const veEstoque = can(tenant.role, "stock.read");
+    const veFinanceiro = can(tenant.role, "finance.read");
+    const veCaixa = can(tenant.role, "cash.write");
+    const veVendas = can(tenant.role, "sales.store");
+    const veCrm = can(tenant.role, "crm.write");
+    const low = !veEstoque ? [] : await sql<{ n: number }>`
       select count(*)::int as n from inventories i
       join product_variants v on v.id = i.variant_id
       join products p on p.id = v.product_id
       where i.company_id = ${tenant.companyId} and p.deleted_at is null
+        and (${presa}::int is null or i.store_id = ${presa})
         and i.quantity <= greatest(i.min_stock, p.min_stock) and greatest(i.min_stock, p.min_stock) > 0
     `;
-    const overduePay = await sql<{ n: number }>`
+    const overduePay = !veFinanceiro ? [] : await sql<{ n: number }>`
       select count(*)::int as n from accounts_payable
       where company_id = ${tenant.companyId} and deleted_at is null
         and status in ('pendente','parcial') and due_date < current_date
+        and (${presa}::int is null or store_id = ${presa})
     `;
     /*
       Cobranca do CLIENTE, nao repasse de cartao.
@@ -175,24 +192,26 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
       adquirente -- que nao e cobranca, e conciliacao: ninguem liga pra
       maquininha pedindo o dinheiro. Fica so o que uma PESSOA deve.
     */
-    const recVencido = await sql<{ n: number; v: string | number }>`
+    const recVencido = !veFinanceiro ? [] : await sql<{ n: number; v: string | number }>`
       select count(*)::int as n, coalesce(sum(amount - received_amount), 0) as v
         from accounts_receivable
        where company_id = ${tenant.companyId} and deleted_at is null
          and status in ('pendente','parcial') and origin <> 'cartao'
          and customer_id is not null and due_date < current_date
+         and (${presa}::int is null or store_id = ${presa})
     `;
     /*
       'Vence hoje' tem aviso proprio: e o unico dia em que o telefonema
       ainda EVITA o atraso, em vez de cobrar um que ja aconteceu. Sem ele o
       sino so avisa quando ja e tarde.
     */
-    const recHoje = await sql<{ n: number; v: string | number }>`
+    const recHoje = !veFinanceiro ? [] : await sql<{ n: number; v: string | number }>`
       select count(*)::int as n, coalesce(sum(amount - received_amount), 0) as v
         from accounts_receivable
        where company_id = ${tenant.companyId} and deleted_at is null
          and status in ('pendente','parcial') and origin <> 'cartao'
          and customer_id is not null and due_date = current_date
+         and (${presa}::int is null or store_id = ${presa})
     `;
     /*
       Diferenca de caixa sem explicacao.
@@ -202,12 +221,13 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
       nao evento: some sozinho quando a explicacao entra, e enquanto nao
       entrar continua aparecendo todo dia pra quem abre o sistema.
     */
-    const caixaDivergente = await sql<{ n: number; v: string | number }>`
+    const caixaDivergente = !veCaixa ? [] : await sql<{ n: number; v: string | number }>`
       select count(*)::int as n, coalesce(sum(abs(difference_amount)), 0) as v
         from cash_registers
        where company_id = ${tenant.companyId} and status = 'closed'
          and difference_reason is null
          and abs(difference_amount) > ${CASH_DIFFERENCE_TOLERANCE}
+         and (${presa}::int is null or store_id = ${presa})
     `;
     /*
       Caixa que atravessou o dia sem fechar.
@@ -222,12 +242,13 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
       noite de hoje no fuso da sessao, e abrir antes disso e ter aberto em
       outro dia.
     */
-    const caixaVelho = await sql<{ n: number; dias: number }>`
+    const caixaVelho = !veCaixa ? [] : await sql<{ n: number; dias: number }>`
       select count(*)::int as n,
              coalesce(max(current_date - opened_at::date), 0)::int as dias
         from cash_registers
        where company_id = ${tenant.companyId} and status = 'open'
          and opened_at < current_date::timestamptz
+         and (${presa}::int is null or store_id = ${presa})
     `;
     /*
       Pendencia fiscal: nota valida pra venda que nao existe mais.
@@ -237,21 +258,22 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
       fiscal torto que ninguem ve e um problema que so aparece na
       fiscalizacao, quando ja nao da pra consertar barato.
     */
-    const fiscalPendente = await sql<{ n: number }>`
+    const fiscalPendente = !veVendas ? [] : await sql<{ n: number }>`
       select count(*)::int as n from sales
        where company_id = ${tenant.companyId} and deleted_at is null
          and nfce_pendencia is not null
+         and (${presa}::int is null or store_id = ${presa})
     `;
     // join customers ... deleted_at is null: sem isto, excluir o cliente
     // nunca fechava a tarefa dele -- o sininho continuava avisando um
     // follow-up vencido de alguem que nao existe mais no cadastro.
-    const dueTasks = await sql<{ n: number }>`
+    const dueTasks = !veCrm ? [] : await sql<{ n: number }>`
       select count(*)::int as n from crm_tasks t
       join customers c on c.id = t.customer_id and c.deleted_at is null
       where t.company_id = ${tenant.companyId} and t.done_at is null
         and t.due_at is not null and t.due_at < now() + interval '1 day'
     `;
-    const stored = await sql<{
+    const stored = !veVendas ? [] : await sql<{
       id: number;
       kind: string;
       title: string;
@@ -261,6 +283,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
     }>`
       select id, kind, title, body, href, created_at from notifications
       where company_id = ${tenant.companyId} and read_at is null
+        and (${presa}::int is null or store_id is null or store_id = ${presa})
       order by created_at desc limit 12
     `;
     /*
@@ -285,8 +308,8 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "low",
         kind: "estoque",
         title: "Estoque baixo",
-        body: `${low[0]!.n} produto(s) no ponto de reposição.`,
-        href: "/app/estoque",
+        body: `${plural(num(low[0]!.n), "item", "itens")} no ponto de reposição${presa == null && tenant.stores.length > 1 ? ", somando todas as lojas" : ""}.`,
+        href: "/app/estoque?filtro=baixo",
         dismissible: false,
       });
     }
@@ -295,7 +318,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "ap",
         kind: "financeiro",
         title: "Contas vencidas",
-        body: `${overduePay[0]!.n} conta(s) a pagar vencida(s).`,
+        body: `${plural(num(overduePay[0]!.n), "conta a pagar vencida", "contas a pagar vencidas")}.`,
         href: "/app/financeiro",
         dismissible: false,
       });
@@ -305,7 +328,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "cob-hoje",
         kind: "financeiro",
         title: "Parcelas vencendo hoje",
-        body: `${recHoje[0]!.n} parcela(s) de cliente, ${formatBRL(num(recHoje[0]?.v))}. Hoje ainda dá pra evitar o atraso.`,
+        body: `${plural(num(recHoje[0]!.n), "parcela", "parcelas")} de cliente, ${formatBRL(num(recHoje[0]?.v))}. Hoje ainda dá pra evitar o atraso.`,
         href: "/app/financeiro?tab=cobranca",
         dismissible: false,
       });
@@ -315,7 +338,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "cob-vencido",
         kind: "financeiro",
         title: "Cobrança em atraso",
-        body: `${recVencido[0]!.n} parcela(s) de cliente vencida(s), ${formatBRL(num(recVencido[0]?.v))}.`,
+        body: `${plural(num(recVencido[0]!.n), "parcela de cliente vencida", "parcelas de cliente vencidas")}, ${formatBRL(num(recVencido[0]?.v))}.`,
         href: "/app/financeiro?tab=cobranca",
         dismissible: false,
       });
@@ -325,7 +348,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "caixa-dif",
         kind: "financeiro",
         title: "Diferença de caixa sem explicação",
-        body: `${caixaDivergente[0]!.n} fechamento(s), ${formatBRL(num(caixaDivergente[0]?.v))} no total.`,
+        body: `${plural(num(caixaDivergente[0]!.n), "fechamento", "fechamentos")}, ${formatBRL(num(caixaDivergente[0]?.v))} no total.`,
         href: "/app/caixa",
         dismissible: false,
       });
@@ -337,8 +360,8 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         kind: "financeiro",
         title: "Caixa aberto desde outro dia",
         body:
-          `${caixaVelho[0]!.n} caixa(s) sem fechar, o mais antigo ${registerAgeLabel(dias)}. ` +
-          "Enquanto nao fechar, o esperado soma todos esses dias e a conferência do turno deixa de existir.",
+          `${plural(num(caixaVelho[0]!.n), "caixa", "caixas")} sem fechar, o mais antigo ${registerAgeLabel(dias)}. ` +
+          "Enquanto não fechar, o esperado soma todos esses dias e a conferência do turno deixa de existir.",
         href: "/app/caixa",
         dismissible: false,
       });
@@ -348,7 +371,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "fiscal-pend",
         kind: "financeiro",
         title: "Pendência fiscal",
-        body: `${fiscalPendente[0]!.n} venda(s) com nota fiscal divergente do que foi vendido.`,
+        body: `${plural(num(fiscalPendente[0]!.n), "venda", "vendas")} com nota fiscal divergente do que foi vendido.`,
         href: "/app/vendas",
         dismissible: false,
       });
@@ -358,7 +381,7 @@ export const listNotificationsFn = createServerFn({ method: "GET" })
         id: "crm",
         kind: "crm",
         title: "Tarefas do CRM",
-        body: `${dueTasks[0]!.n} follow-up(s) vencido(s) ou para hoje.`,
+        body: `${plural(num(dueTasks[0]!.n), "follow-up vencido ou para hoje", "follow-ups vencidos ou para hoje")}.`,
         href: "/app/crm",
         dismissible: false,
       });
@@ -485,63 +508,66 @@ export const saveCompanyFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "settings.write");
-    // `ie` grava DIRETO, como todo campo de texto abaixo -- nao mais
-    // coalesce(novo, ie). O formulario (configuracoes.tsx) sempre manda
-    // "ie" (campo controlado), entao "" so vira undefined quando o usuario
-    // limpa o campo de proposito. Com o coalesce antigo essa limpeza nunca
-    // gravava: o valor velho voltava sempre, e a IE so podia ser TROCADA,
-    // nunca apagada -- uma empresa que vira isenta ficava presa com a
-    // inscricao antiga pra sempre. `tax_regime` mantem o coalesce: vem de
-    // um <select> fechado, "undefined" ali significa "algo inesperado",
-    // nao "usuario limpou de proposito".
-    await sql`
-      update companies set
-        name = ${data.name},
-        trade_name = ${data.tradeName ?? null},
-        document = ${data.document ?? null},
-        email = ${data.email ?? null},
-        phone = ${data.phone ?? null},
-        address = ${data.address ?? null},
-        city = ${data.city ?? null},
-        state = ${data.state ?? null},
-        zip = ${data.zip ?? null},
-        logo_url = ${data.logoUrl ?? null},
-        ie = ${data.ie ?? null},
-        tax_regime = coalesce(${data.taxRegime ?? null}, tax_regime),
-        updated_at = now()
-      where id = ${tenant.companyId}
-    `;
-    const [cur] = await sql<{
-      iss_rate: string | number | null;
-      iss_withhold: boolean | null;
-      nfce_enabled: boolean | null;
-    }>`
-      select iss_rate, iss_withhold, nfce_enabled from company_settings where company_id = ${tenant.companyId}
-    `;
-    const issRate = data.issRate != null ? clampIss(data.issRate) : cur?.iss_rate == null ? ISS_DEFAULT : clampIss(cur.iss_rate);
-    const issWithhold = data.issWithhold != null ? data.issWithhold : cur?.iss_withhold !== false;
-    const nfceEnabled = data.nfceEnabled != null ? data.nfceEnabled : cur?.nfce_enabled === true;
-    await sql`
-      insert into company_settings (
-        company_id, print_header, print_footer, receipt_message, allow_negative_stock, iss_rate, iss_withhold,
-        nfce_enabled
-      )
-      values (
-        ${tenant.companyId}, ${data.printHeader ?? null}, ${data.printFooter ?? null}, ${data.receiptMessage ?? null},
-        ${Boolean(data.allowNegativeStock)}, ${issRate}, ${issWithhold}, ${nfceEnabled}
-      )
-      on conflict (company_id) do update set
-        print_header = excluded.print_header,
-        print_footer = excluded.print_footer,
-        receipt_message = excluded.receipt_message,
-        allow_negative_stock = excluded.allow_negative_stock,
-        iss_rate = excluded.iss_rate,
-        nfce_enabled = excluded.nfce_enabled,
-        iss_withhold = excluded.iss_withhold,
-        updated_at = now()
-    `;
-    await audit(sql, tenant, "update", "company", tenant.companyId, null, { name: data.name });
-    return { ok: true };
+    // Dados da empresa, configuracoes e auditoria gravam juntos ou nao gravam.
+    return sql.transaction(async (sql) => {
+      // `ie` grava DIRETO, como todo campo de texto abaixo -- nao mais
+      // coalesce(novo, ie). O formulario (configuracoes.tsx) sempre manda
+      // "ie" (campo controlado), entao "" so vira undefined quando o usuario
+      // limpa o campo de proposito. Com o coalesce antigo essa limpeza nunca
+      // gravava: o valor velho voltava sempre, e a IE so podia ser TROCADA,
+      // nunca apagada -- uma empresa que vira isenta ficava presa com a
+      // inscricao antiga pra sempre. `tax_regime` mantem o coalesce: vem de
+      // um <select> fechado, "undefined" ali significa "algo inesperado",
+      // nao "usuario limpou de proposito".
+      await sql`
+        update companies set
+          name = ${data.name},
+          trade_name = ${data.tradeName ?? null},
+          document = ${data.document ?? null},
+          email = ${data.email ?? null},
+          phone = ${data.phone ?? null},
+          address = ${data.address ?? null},
+          city = ${data.city ?? null},
+          state = ${data.state ?? null},
+          zip = ${data.zip ?? null},
+          logo_url = ${data.logoUrl ?? null},
+          ie = ${data.ie ?? null},
+          tax_regime = coalesce(${data.taxRegime ?? null}, tax_regime),
+          updated_at = now()
+        where id = ${tenant.companyId}
+      `;
+      const [cur] = await sql<{
+        iss_rate: string | number | null;
+        iss_withhold: boolean | null;
+        nfce_enabled: boolean | null;
+      }>`
+        select iss_rate, iss_withhold, nfce_enabled from company_settings where company_id = ${tenant.companyId}
+      `;
+      const issRate = data.issRate != null ? clampIss(data.issRate) : cur?.iss_rate == null ? ISS_DEFAULT : clampIss(cur.iss_rate);
+      const issWithhold = data.issWithhold != null ? data.issWithhold : cur?.iss_withhold !== false;
+      const nfceEnabled = data.nfceEnabled != null ? data.nfceEnabled : cur?.nfce_enabled === true;
+      await sql`
+        insert into company_settings (
+          company_id, print_header, print_footer, receipt_message, allow_negative_stock, iss_rate, iss_withhold,
+          nfce_enabled
+        )
+        values (
+          ${tenant.companyId}, ${data.printHeader ?? null}, ${data.printFooter ?? null}, ${data.receiptMessage ?? null},
+          ${Boolean(data.allowNegativeStock)}, ${issRate}, ${issWithhold}, ${nfceEnabled}
+        )
+        on conflict (company_id) do update set
+          print_header = excluded.print_header,
+          print_footer = excluded.print_footer,
+          receipt_message = excluded.receipt_message,
+          allow_negative_stock = excluded.allow_negative_stock,
+          iss_rate = excluded.iss_rate,
+          nfce_enabled = excluded.nfce_enabled,
+          iss_withhold = excluded.iss_withhold,
+          updated_at = now()
+      `;
+      await audit(sql, tenant, "update", "company", tenant.companyId, null, { name: data.name });
+      return { ok: true };
+    });
   });
 
 export const saveStoreFn = createServerFn({ method: "POST" })
@@ -865,15 +891,21 @@ export const markNotificationReadFn = createServerFn({ method: "POST" })
   .validator((d: { id?: number }) => d)
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
+    // Dispensar vale pra empresa toda, entao so dispensa quem recebe o aviso
+    // (mesma regra do listNotificationsFn).
+    assertCan(tenant.role, "sales.store");
+    const presa = boundStoreId(tenant);
     if (data.id) {
       await sql`
         update notifications set read_at = now()
         where id = ${data.id} and company_id = ${tenant.companyId} and read_at is null
+          and (${presa}::int is null or store_id is null or store_id = ${presa})
       `;
     } else {
       await sql`
         update notifications set read_at = now()
         where company_id = ${tenant.companyId} and read_at is null
+          and (${presa}::int is null or store_id is null or store_id = ${presa})
       `;
     }
     return { ok: true };

@@ -14,6 +14,7 @@ import {
   rotateSource,
   type AspectId,
 } from "@/lib/image-edit";
+import { mensagemDeErro } from "@/lib/run-action";
 import {
   aiImageStatusFn,
   expandCatalogPromptFn,
@@ -76,7 +77,7 @@ export function ImageField({
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <p className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="mb-1.5 text-xs font-medium text-foreground">{label}</p>
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -202,7 +203,7 @@ function ImageEditorDialog({
       .then((el) => {
         if (!cancelled) setImg(el);
       })
-      .catch((e) => toast.error(e instanceof Error ? e.message : "Falha na imagem"));
+      .catch((e) => toast.error(mensagemDeErro(e, "Falha na imagem")));
     return () => {
       cancelled = true;
     };
@@ -266,7 +267,7 @@ function ImageEditorDialog({
       setZoom(1);
       setPan({ x: 0, y: 0 });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha ao ler a foto");
+      toast.error(mensagemDeErro(err, "Falha ao ler a foto"));
     }
   }
 
@@ -305,7 +306,7 @@ function ImageEditorDialog({
       saveShot(note, text);
       setShots(loadShots());
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha na geração");
+      toast.error(mensagemDeErro(err, "Falha na geração"));
     } finally {
       setBusy(false);
     }
@@ -350,7 +351,7 @@ function ImageEditorDialog({
       setZoom(1);
       setPan({ x: 0, y: 0 });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha na comparação");
+      toast.error(mensagemDeErro(err, "Falha na comparação"));
     } finally {
       setBusy(false);
     }
@@ -380,7 +381,7 @@ function ImageEditorDialog({
       }
       setPrompt(res.text);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha ao enriquecer");
+      toast.error(mensagemDeErro(err, "Falha ao enriquecer"));
     } finally {
       setEnriching(false);
     }

@@ -18,10 +18,13 @@ import {
   PageSkeleton,
   QueryError,
   Td,
+  TdActions,
   Th,
+  ThActions,
   toggleSort,
   type SortState,
 } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { useDebounced } from "@/hooks/use-debounced";
 import { PROMO_KIND_LABELS, pageTitle } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
@@ -33,6 +36,7 @@ import {
 } from "@/lib/server/commerce";
 import { isPromoLive, type Promo } from "@/lib/promo";
 import { ymdLocal } from "@/lib/local-date";
+import { mensagemDeErro } from "@/lib/run-action";
 
 export const Route = createFileRoute("/app/promocoes")({
   head: () => ({ meta: [{ title: pageTitle("Promoções") }] }),
@@ -122,7 +126,7 @@ function PromocoesPage() {
       toast.success(isActive ? "Promoção reativada." : "Promoção desativada.");
       void qc.invalidateQueries({ queryKey: ["promos"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao alterar a promoção.");
+      toast.error(mensagemDeErro(e, "Falha ao alterar a promoção."));
     } finally {
       setAlternando(null);
     }
@@ -135,7 +139,7 @@ function PromocoesPage() {
     <div>
       <PageHeader
         title="Promoções"
-        subtitle="Percentual, valor, preço promocional, leve X pague Y e desconto por quantidade."
+        description="Percentual, valor, preço promocional, leve X pague Y e desconto por quantidade."
         actions={<Button onClick={() => setOpen(true)}>Nova promoção</Button>}
       />
       {kpis ? (
@@ -147,23 +151,24 @@ function PromocoesPage() {
           <KpiCard label="Inativas" value={String(kpis.inactiveCount)} />
         </div>
       ) : null}
-      <Input
-        className="mb-block max-w-sm"
-        placeholder="Nome da promoção"
-        aria-label="Buscar promoção por nome, produto ou categoria"
-        value={q}
-        onChange={(e) => {
-          setQ(e.target.value);
-          setPage(0);
-        }}
-      />
+      <Toolbar>
+        <SearchField
+          label="Buscar promoção por nome, produto ou categoria"
+          placeholder="Nome da promoção"
+          value={q}
+          onChange={(v) => {
+            setQ(v);
+            setPage(0);
+          }}
+        />
+      </Toolbar>
       {!promos.length ? (
         <EmptyState
           icon={termo ? undefined : Megaphone}
           title={
             termo
-              ? `Nenhuma promoção encontrada para “${termo}”.`
-              : "Você ainda não possui promoções cadastradas."
+              ? `Nenhuma promoção encontrada para “${termo}”`
+              : "Nenhuma promoção cadastrada"
           }
           description={
             termo ? undefined : "Crie a primeira promoção para aplicar desconto automático no PDV."
@@ -189,7 +194,7 @@ function PromocoesPage() {
                   Período
                 </Th>
                 <Th>Status</Th>
-                <Th className="text-right">Ações</Th>
+                <ThActions />
               </tr>
             }
           >
@@ -205,7 +210,7 @@ function PromocoesPage() {
                   {formatDate(p.startsAt)} – {formatDate(p.endsAt)}
                 </Td>
                 <Td>{promoStatusBadge(p)}</Td>
-                <Td className="text-right">
+                <TdActions>
                   <Button
                     variant="outline"
                     size="sm"
@@ -214,7 +219,7 @@ function PromocoesPage() {
                   >
                     {p.isActive ? "Desativar" : "Ativar"}
                   </Button>
-                </Td>
+                </TdActions>
               </tr>
             ))}
           </DataTable>
@@ -467,7 +472,7 @@ function PromocoesPage() {
                 setProduct(null);
                 void qc.invalidateQueries({ queryKey: ["promos"] });
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Falha ao criar a promoção.");
+                toast.error(mensagemDeErro(e, "Falha ao criar a promoção."));
               } finally {
                 setSalvando(false);
               }

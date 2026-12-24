@@ -21,9 +21,12 @@ import {
   toggleSort,
   type SortState,
 } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { useDebounced } from "@/hooks/use-debounced";
 import { pageTitle, RETURN_KIND_LABELS } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatQty } from "@/lib/format";
+import { returnAmount } from "@/lib/return-value";
+import { mensagemDeErro } from "@/lib/run-action";
 import { createReturnFn, getSaleFn, listReturnsFn, listSalesFn } from "@/lib/server/commerce";
 import { num } from "@/lib/utils";
 
@@ -37,7 +40,10 @@ type Line = {
   variantId: number;
   description: string;
   remaining: number;
-  unit: number;
+  /** Quanto o cliente pagou pelo item inteiro, ja com o desconto do fechamento. */
+  net: number;
+  soldQty: number;
+  returnedAmount: number;
   qty: number;
 };
 
@@ -109,14 +115,14 @@ function DevolucoesPage() {
     const next = (det.items as Record<string, unknown>[])
       .map((i) => {
         const remaining = num(i.remaining_qty ?? i.quantity);
-        const qty = num(i.quantity);
-        const total = num(i.total);
         return {
           saleItemId: num(i.id),
           variantId: num(i.variant_id),
           description: String(i.description ?? ""),
           remaining,
-          unit: qty ? total / qty : num(i.unit_price),
+          net: num(i.net_total),
+          soldQty: num(i.quantity),
+          returnedAmount: num(i.returned_amount),
           qty: remaining,
         };
       })
@@ -144,11 +150,23 @@ function DevolucoesPage() {
       const s = match as { id: number; number: number; customer_name?: string };
       await loadSaleById(num(s.id), `nº ${s.number} · ${s.customer_name ?? "Consumidor"}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     }
   }
 
-  const refund = lines.reduce((a, l) => a + l.unit * l.qty, 0);
+  // Mesma conta do servidor (createReturnFn): a tela nao pode prometer um valor e gravar outro.
+  const refund = lines.reduce(
+    (a, l) =>
+      a +
+      returnAmount({
+        net: l.net,
+        soldQty: l.soldQty,
+        returnedQty: l.soldQty - l.remaining,
+        returnedAmount: l.returnedAmount,
+        quantity: l.qty,
+      }),
+    0,
+  );
 
   if (list.isPending) return <PageSkeleton />;
   if (list.error) return <QueryError error={list.error} fallback="Erro ao carregar devoluções." />;
@@ -169,23 +187,24 @@ function DevolucoesPage() {
           <KpiCard label="Troca" value={String(kpis.exchangeCount)} />
         </div>
       ) : null}
-      <Input
-        className="mb-block max-w-sm"
-        placeholder="Nº da venda ou motivo"
-        aria-label="Buscar devolução por número da venda ou motivo"
-        value={listQ}
-        onChange={(e) => {
-          setListQ(e.target.value);
-          setListPage(0);
-        }}
-      />
+      <Toolbar>
+        <SearchField
+          label="Buscar devolução por número da venda ou motivo"
+          placeholder="Nº da venda ou motivo"
+          value={listQ}
+          onChange={(v) => {
+            setListQ(v);
+            setListPage(0);
+          }}
+        />
+      </Toolbar>
       {!returnItems.length ? (
         <EmptyState
           icon={listTermo ? undefined : RotateCcw}
           title={
             listTermo
-              ? `Nenhuma devolução encontrada para “${listTermo}”.`
-              : "Nenhuma devolução registrada."
+              ? `Nenhuma devolução encontrada para “${listTermo}”`
+              : "Nenhuma devolução registrada"
           }
           description={listTermo ? undefined : "As devoluções do PDV e das vendas aparecem aqui."}
         />
@@ -247,7 +266,7 @@ function DevolucoesPage() {
           }
         }}
       >
-        <DialogContent className="max-w-lg max-h-[88vh] overflow-y-auto">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Devolver venda</DialogTitle>
           </DialogHeader>
@@ -279,7 +298,7 @@ function DevolucoesPage() {
                     void loadSaleById(
                       num(s.id),
                       `nº ${String(s.number)} · ${String(s.customer_name ?? "Consumidor")}`,
-                    ).catch((e) => toast.error(e instanceof Error ? e.message : "Falha"))
+                    ).catch((e) => toast.error(mensagemDeErro(e)))
                   }
                 >
                   <span>
@@ -358,7 +377,7 @@ function DevolucoesPage() {
                 void qc.invalidateQueries({ queryKey: ["returns"] });
                 void qc.invalidateQueries({ queryKey: ["sales"] });
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Falha");
+                toast.error(mensagemDeErro(e));
               } finally {
                 setConfirmando(false);
               }

@@ -163,7 +163,7 @@ export function CartTable({
                     <Button
                       size="icon-sm"
                       variant="ghost"
-                      className="rounded-sm text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       aria-label={`Remover ${l.label} da venda`}
                       onClick={(e) => {
                         e.stopPropagation();

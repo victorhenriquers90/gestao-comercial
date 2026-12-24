@@ -8,11 +8,12 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
-import { DataTable, EmptyState, KpiCard, QueryError, Td, Th } from "@/components/shared";
+import { DataTable, EmptyState, KpiCard, QueryError, Td, TdActions, Th, ThActions } from "@/components/shared";
 import { ProductPicker, type PickedProduct } from "@/components/product-picker";
 import { TaxBreakdown } from "@/components/tax-breakdown";
 import { COMMISSION_KIND_LABELS, PAYMENT_LABELS, TIER_BASIS_LABELS, type PaymentMethod } from "@/lib/constants";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, formatQty, formatRate } from "@/lib/format";
+import { mensagemDeErro } from "@/lib/run-action";
 import { listCategoriesFn } from "@/lib/server/catalog";
 import {
   deleteCommissionRuleFn,
@@ -76,15 +77,14 @@ function rateLabel(r: {
     const pcts = r.tiers.map((t) => t.percent);
     const lo = Math.min(...pcts);
     const hi = Math.max(...pcts);
-    return lo === hi ? `${lo}%` : `${lo}–${hi}%`;
+    return lo === hi ? formatRate(lo) : `${formatQty(lo)}–${formatRate(hi)}`;
   }
-  return `${r.percent}%`;
+  return formatRate(r.percent);
 }
 
 function lineRate(fixed: boolean, percent: number) {
   if (fixed) return `${formatBRL(percent)}/un`;
-  if (percent === 0) return "0%";
-  return `${percent}%`;
+  return formatRate(percent);
 }
 
 export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
@@ -165,7 +165,7 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
       setOpen(false);
       void qc.invalidateQueries({ queryKey: ["commission-rules"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao salvar");
+      toast.error(mensagemDeErro(e, "Falha ao salvar"));
     } finally {
       setSalvando(false);
     }
@@ -195,7 +195,7 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
       toast.success(r.isActive ? "Regra pausada." : "Regra reativada.");
       void qc.invalidateQueries({ queryKey: ["commission-rules"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     }
   }
 
@@ -205,7 +205,7 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
       toast.success(res.deactivated ? "Regra desativada — já havia pagamentos ligados a ela." : "Regra excluída.");
       void qc.invalidateQueries({ queryKey: ["commission-rules"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     }
   }
 
@@ -217,7 +217,7 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
       toast.success(`${res.inserted} regras sugeridas aplicadas.`);
       void qc.invalidateQueries({ queryKey: ["commission-rules"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     } finally {
       setSugerindo(false);
     }
@@ -271,7 +271,7 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
               <Th>Aplica em</Th>
               <Th className="col-num">%</Th>
               <Th>Status</Th>
-              <Th></Th>
+              <ThActions />
             </tr>
           }
         >
@@ -289,7 +289,7 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
                   <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
                     {TIER_BASIS_LABELS[r.tierBasis] ?? r.tierBasis}
                     {": "}
-                    {r.tiers.map((t) => `${formatBRL(t.min)} → ${t.percent}%`).join(" · ")}
+                    {r.tiers.map((t) => `${formatBRL(t.min)} → ${formatRate(t.percent)}`).join(" · ")}
                   </span>
                 ) : null}
               </Td>
@@ -299,13 +299,13 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
               <Td>
                 <Badge variant={r.isActive ? "success" : "muted"}>{r.isActive ? "Ativa" : "Pausada"}</Badge>
               </Td>
-              <Td>
+              <TdActions>
                 {/* Excluir em duas etapas e em vermelho: apagar uma regra muda
                     quanto o vendedor recebe, e o botao estava em ghost --
                     visualmente identico ao "Pausar" ao lado, que e reversivel.
                     Nada distinguia um do outro nem pedia confirmacao. */}
                 {excluirId === r.id ? (
-                  <div className="flex flex-wrap items-center justify-end gap-1">
+                  <>
                     <span className="text-xs text-muted-foreground">Excluir regra?</span>
                     <Button
                       size="sm"
@@ -320,9 +320,9 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
                     <Button size="sm" variant="outline" onClick={() => setExcluirId(null)}>
                       Não
                     </Button>
-                  </div>
+                  </>
                 ) : (
-                  <div className="flex flex-wrap justify-end gap-1">
+                  <>
                     <Button size="sm" variant="outline" onClick={() => startEdit(r)}>
                       Editar
                     </Button>
@@ -337,16 +337,16 @@ export function CommissionRulesTab({ sellers }: { sellers: SellerOpt[] }) {
                     >
                       Excluir
                     </Button>
-                  </div>
+                  </>
                 )}
-              </Td>
+              </TdActions>
             </tr>
           ))}
         </DataTable>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+        <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>{form.id ? "Editar regra" : "Nova regra de comissão"}</DialogTitle>
           </DialogHeader>
@@ -662,7 +662,7 @@ export function CommissionSimTab({ sellers }: { sellers: SellerOpt[] }) {
           <Select value={sellerId} onChange={(e) => setSellerId(e.target.value)}>
             {sellers.map((s) => (
               <option key={s.id} value={String(s.id)}>
-                {s.name} · {s.commission_pct}%
+                {s.name} · {formatRate(s.commission_pct)}
               </option>
             ))}
           </Select>
@@ -730,7 +730,7 @@ export function CommissionSimTab({ sellers }: { sellers: SellerOpt[] }) {
           <div className="mt-5 kpi-grid">
             <KpiCard label="Comissão bruta" value={formatBRL(result?.amount ?? 0)} />
             <KpiCard
-              label={`Só o padrão (${seller?.commission_pct ?? 0}%)`}
+              label={`Só o padrão (${formatRate(seller?.commission_pct)})`}
               value={formatBRL(result?.defaultAmount ?? 0)}
             />
             <KpiCard
@@ -775,7 +775,7 @@ export function CommissionSimTab({ sellers }: { sellers: SellerOpt[] }) {
                   <Th className="col-num">Base</Th>
                   <Th className="col-num">%</Th>
                   <Th className="col-num">Comissão</Th>
-                  <Th></Th>
+                  <ThActions />
                 </tr>
               }
             >
@@ -800,7 +800,7 @@ export function CommissionSimTab({ sellers }: { sellers: SellerOpt[] }) {
                     <Td className="tabular col-num">{line ? (fixed ? line.base : formatBRL(line.base)) : "—"}</Td>
                     <Td className="tabular col-num">{line ? lineRate(fixed, line.percent) : "—"}</Td>
                     <Td className="tabular col-num">{line ? formatBRL(line.amount) : "—"}</Td>
-                    <Td>
+                    <TdActions>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -808,7 +808,7 @@ export function CommissionSimTab({ sellers }: { sellers: SellerOpt[] }) {
                       >
                         Tirar
                       </Button>
-                    </Td>
+                    </TdActions>
                   </tr>
                 );
               })}
@@ -823,7 +823,7 @@ export function CommissionSimTab({ sellers }: { sellers: SellerOpt[] }) {
                   <Td className="tabular col-num">—</Td>
                   <Td>{line.ruleName}</Td>
                   <Td className="tabular col-num">{formatBRL(line.base)}</Td>
-                  <Td className="tabular col-num">{line.percent ? `${line.percent}%` : "—"}</Td>
+                  <Td className="tabular col-num">{line.percent ? formatRate(line.percent) : "—"}</Td>
                   <Td className="tabular col-num">{formatBRL(line.amount)}</Td>
                   <Td></Td>
                 </tr>

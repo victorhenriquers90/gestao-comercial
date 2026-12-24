@@ -27,7 +27,7 @@ export function HeldSalesDialog(p: Props) {
           <DialogDescription>Recupere para continuar de onde parou.</DialogDescription>
         </DialogHeader>
         {!p.held.length ? (
-          <p className="rounded-sm bg-muted px-4 py-6 text-center text-sm text-muted-foreground">
+          <p className="rounded-md bg-muted px-4 py-6 text-center text-sm text-muted-foreground">
             Nenhuma venda guardada nesta loja.
           </p>
         ) : (
@@ -49,13 +49,13 @@ export function HeldSalesDialog(p: Props) {
                     <span className="text-xs text-muted-foreground">Descartar?</span>
                     {/* Cancelar/recuar primeiro, destrutivo por ultimo --
                         mesma ordem do ConfirmBar (shared.tsx). */}
-                    <Button size="sm" variant="outline" className="rounded-sm" onClick={() => setDescartarId(null)}>
+                    <Button size="sm" variant="outline" className="rounded-md" onClick={() => setDescartarId(null)}>
                       Não
                     </Button>
                     <Button
                       size="sm"
                       variant="destructive"
-                      className="rounded-sm"
+                      className="rounded-md"
                       onClick={async () => {
                         setDescartarId(null);
                         await p.onDiscard(h.id);
@@ -66,13 +66,13 @@ export function HeldSalesDialog(p: Props) {
                   </div>
                 ) : (
                   <div className="flex shrink-0 gap-1">
-                    <Button size="sm" className="rounded-sm" onClick={() => p.onResume(h.id)}>
+                    <Button size="sm" className="rounded-md" onClick={() => p.onResume(h.id)}>
                       Recuperar
                     </Button>
                     <Button
                       size="icon-sm"
                       variant="ghost"
-                      className="rounded-sm text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       aria-label={`Descartar venda guardada de ${h.customerName ?? "Consumidor"}`}
                       onClick={() => setDescartarId(h.id)}
                     >
@@ -94,7 +94,7 @@ export function HeldSalesDialog(p: Props) {
             <p className="text-xs text-muted-foreground">
               Mostrando {p.held.length} de {p.total} guardadas.
             </p>
-            <Button size="sm" variant="outline" className="rounded-sm" onClick={p.onLoadMore}>
+            <Button size="sm" variant="outline" className="rounded-md" onClick={p.onLoadMore}>
               Carregar mais antigas
             </Button>
           </div>

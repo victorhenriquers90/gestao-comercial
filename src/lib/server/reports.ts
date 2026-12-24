@@ -8,21 +8,25 @@ import {
   SALE_STATUS_LABELS,
   type PaymentMethod,
 } from "@/lib/constants";
-import { formatBRL, formatDoc, formatPct, formatQty } from "@/lib/format";
+import { formatBRL, formatDoc, formatPct, formatQty, plural } from "@/lib/format";
 import { dump, type Row } from "@/lib/json";
 import { num } from "@/lib/utils";
-import { assertStoreOptional, requireTenant } from "./context";
+import { assertStoreOptional, requireTenant, scopeStore } from "./context";
+import { ITEM_NET } from "./insight";
 import { loadRetentionGuide } from "./retention";
 import { ymdLocal } from "@/lib/local-date";
+import { eachYmd } from "@/lib/period";
 
 export type ColKind = "money" | "qty" | "pct" | "text" | "date";
 
 export type ReportKpi = { label: string; value: string; hint?: string };
 
-export type ReportChart = {
-  kind: "bar" | "line" | "area";
-  data: { name: string; value: number }[];
-};
+type ChartRow = { name: string; value: number; note?: string };
+
+export type ReportChart =
+  | { kind: "bar" | "area"; data: ChartRow[] }
+  /** Duas listas na mesma escala, que nao podem ser somadas (a receber x a pagar). */
+  | { kind: "pair"; groups: { label: string; data: ChartRow[] }[] };
 
 export type ReportPack = {
   title: string;
@@ -31,7 +35,15 @@ export type ReportPack = {
   kinds: ColKind[];
   kpis: ReportKpi[];
   chart: ReportChart | null;
+  totals: ReportTotals;
 };
+
+/**
+ * Colunas em que somar linha por linha daria numero errado: o total certo
+ * (ticket medio = faturamento / vendas) ou `null` para deixar em branco. Vale
+ * para o cartao do topo e para o rodape, que somavam os tickets medios.
+ */
+export type ReportTotals = Record<number, number | null>;
 
 function payLabel(method: string) {
   return PAYMENT_LABELS[method as PaymentMethod] ?? method;
@@ -48,11 +60,23 @@ function sumCol(rows: (string | number)[][], i: number) {
   return rows.reduce((a, r) => a + num(r[i]), 0);
 }
 
-function autoKpis(columns: string[], rows: (string | number)[][], kinds: ColKind[]): ReportKpi[] {
+/** Total de uma coluna de media: soma de uma dividida pela soma da outra. */
+function ratioCol(rows: (string | number)[][], over: number, by: number) {
+  const n = sumCol(rows, by);
+  return n > 0 ? sumCol(rows, over) / n : 0;
+}
+
+function autoKpis(
+  columns: string[],
+  rows: (string | number)[][],
+  kinds: ColKind[],
+  totals: ReportTotals,
+): ReportKpi[] {
   const kpis: ReportKpi[] = [{ label: "Registros", value: String(rows.length) }];
   kinds.forEach((kind, i) => {
     if (kind !== "money" && kind !== "qty") return;
-    const s = sumCol(rows, i);
+    if (totals[i] === null) return;
+    const s = totals[i] ?? sumCol(rows, i);
     kpis.push({
       label: columns[i] ?? "Total",
       value: kind === "money" ? formatBRL(s) : formatQty(s),
@@ -68,14 +92,17 @@ function pack(opts: {
   kinds: ColKind[];
   kpis?: ReportKpi[];
   chart?: ReportChart | null;
+  totals?: ReportTotals;
 }): ReportPack {
+  const totals = opts.totals ?? {};
   return dump({
     title: opts.title,
     columns: opts.columns,
     rows: opts.rows,
     kinds: opts.kinds,
-    kpis: opts.kpis ?? autoKpis(opts.columns, opts.rows, opts.kinds),
+    kpis: opts.kpis ?? autoKpis(opts.columns, opts.rows, opts.kinds, totals),
     chart: opts.chart ?? null,
+    totals,
   });
 }
 
@@ -134,9 +161,9 @@ export const reportFn = createServerFn({ method: "POST" })
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "reports.read");
     return sql.transaction(async (sql) => {
-      await assertStoreOptional(sql, tenant, data.storeId);
+      const storeId = scopeStore(tenant, data.storeId);
+      await assertStoreOptional(sql, tenant, storeId);
       const cid = tenant.companyId;
-      const storeId = data.storeId ?? null;
       const sellerId = data.sellerId ?? null;
       const params = [cid, data.from, data.to, storeId, sellerId];
       const type = data.type;
@@ -170,7 +197,7 @@ export const reportFn = createServerFn({ method: "POST" })
         const prevRev = num(old?.revenue);
         const trend = prevRev ? ((revenue - prevRev) / prevRev) * 100 : revenue ? 100 : 0;
         const series = await sql.query<{ d: string; total: string | number; n: number }>(
-          `select to_char(s.sold_at::date, 'DD/MM') as d,
+          `select to_char(s.sold_at::date, 'YYYY-MM-DD') as d,
                 coalesce(sum(s.total - coalesce(ret.returned_revenue,0)),0) as total, count(*)::int as n
            from sales s
            ${RETURN_BY_SALE}
@@ -201,7 +228,7 @@ export const reportFn = createServerFn({ method: "POST" })
           title: "Resumo executivo",
           columns: ["Dia", "Vendas", "Faturamento"],
           rows,
-          kinds: ["text", "qty", "money"],
+          kinds: ["date", "qty", "money"],
           kpis: [
             {
               label: "Faturamento",
@@ -218,7 +245,15 @@ export const reportFn = createServerFn({ method: "POST" })
             { label: "A receber", value: formatBRL(num(rec?.v)) },
             { label: "A pagar", value: formatBRL(num(pay?.v)) },
           ],
-          chart: { kind: "area", data: series.map((s) => ({ name: s.d, value: num(s.total) })) },
+          // Dia sem venda entra com zero: sem ele a linha ligava dois dias
+          // distantes como se fossem vizinhos.
+          chart: {
+            kind: "area",
+            data: eachYmd(data.from, data.to).map((name) => {
+              const s = series.find((x) => x.d === name);
+              return { name, value: num(s?.total), note: plural(num(s?.n), "venda", "vendas") };
+            }),
+          },
         });
       }
 
@@ -285,8 +320,9 @@ export const reportFn = createServerFn({ method: "POST" })
         ).map((r) => [String(r.name), num(r.n), num(r.total), num(r.ticket), num(r.comm)]);
         return pack({
           title: "Performance de vendedores",
-          columns: ["Vendedor", "Vendas", "Faturamento", "Ticket", "Comissão"],
+          columns: ["Vendedor", "Vendas", "Faturamento", "Ticket médio", "Comissão"],
           rows,
+          totals: { 3: ratioCol(rows, 2, 1) },
           kinds: ["text", "qty", "money", "money", "money"],
           chart: { kind: "bar", data: rows.map((r) => ({ name: String(r[0]), value: num(r[2]) })) },
         });
@@ -304,9 +340,9 @@ export const reportFn = createServerFn({ method: "POST" })
           await sql.query<Row>(
             `select si.description,
                   sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
-                  sum(si.total - coalesce(ret.returned_amount,0)) as total,
+                  sum(${ITEM_NET} - coalesce(ret.returned_amount,0)) as total,
                   sum(si.cost * (si.quantity - coalesce(ret.returned_qty,0))) as cost,
-                  sum((si.total - coalesce(ret.returned_amount,0)) - si.cost * (si.quantity - coalesce(ret.returned_qty,0))) as profit
+                  sum((${ITEM_NET} - coalesce(ret.returned_amount,0)) - si.cost * (si.quantity - coalesce(ret.returned_qty,0))) as profit
              from sale_items si join sales s on s.id = si.sale_id
              ${RETURN_BY_ITEM}
             where s.company_id = $1 and s.status in ('finalizada','devolvida_parcial')
@@ -328,7 +364,7 @@ export const reportFn = createServerFn({ method: "POST" })
             kind: "bar",
             data: rows
               .slice(0, 8)
-              .map((r) => ({ name: String(r[0]).slice(0, 18), value: num(r[2]) })),
+              .map((r) => ({ name: String(r[0]), value: num(r[2]) })),
           },
         });
       }
@@ -337,7 +373,7 @@ export const reportFn = createServerFn({ method: "POST" })
         const raw = (
           await sql.query<Row>(
             `select si.description,
-                  sum(si.total - coalesce(ret.returned_amount,0)) as total,
+                  sum(${ITEM_NET} - coalesce(ret.returned_amount,0)) as total,
                   sum(si.quantity - coalesce(ret.returned_qty,0)) as qty
              from sale_items si join sales s on s.id = si.sale_id
              ${RETURN_BY_ITEM}
@@ -375,15 +411,15 @@ export const reportFn = createServerFn({ method: "POST" })
             kind: "bar",
             data: [
               {
-                name: "A",
+                name: "Classe A",
                 value: rows.filter((r) => r[5] === "A").reduce((a, r) => a + num(r[2]), 0),
               },
               {
-                name: "B",
+                name: "Classe B",
                 value: rows.filter((r) => r[5] === "B").reduce((a, r) => a + num(r[2]), 0),
               },
               {
-                name: "C",
+                name: "Classe C",
                 value: rows.filter((r) => r[5] === "C").reduce((a, r) => a + num(r[2]), 0),
               },
             ],
@@ -396,7 +432,7 @@ export const reportFn = createServerFn({ method: "POST" })
           await sql.query<Row>(
             `select coalesce(c.name,'Sem categoria') as name,
                   sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
-                  sum(si.total - coalesce(ret.returned_amount,0)) as total
+                  sum(${ITEM_NET} - coalesce(ret.returned_amount,0)) as total
              from sale_items si
              join sales s on s.id = si.sale_id
              join products p on p.id = si.product_id
@@ -437,14 +473,15 @@ export const reportFn = createServerFn({ method: "POST" })
         ).map((r) => [String(r.name), num(r.n), num(r.total), num(r.ticket)]);
         return pack({
           title: "Ranking de clientes",
-          columns: ["Cliente", "Compras", "Total", "Ticket"],
+          columns: ["Cliente", "Compras", "Total", "Ticket médio"],
           rows,
+          totals: { 3: ratioCol(rows, 2, 1) },
           kinds: ["text", "qty", "money", "money"],
           chart: {
             kind: "bar",
             data: rows
               .slice(0, 8)
-              .map((r) => ({ name: String(r[0]).slice(0, 16), value: num(r[2]) })),
+              .map((r) => ({ name: String(r[0]), value: num(r[2]) })),
           },
         });
       }
@@ -485,8 +522,11 @@ export const reportFn = createServerFn({ method: "POST" })
             { label: "Margem", value: rev ? formatPct((prof / rev) * 100) : "0%" },
           ],
           chart: {
-            kind: "line",
-            data: rows.map((r) => ({ name: String(r[0]).slice(5), value: num(r[3]) })),
+            kind: "area",
+            data: eachYmd(data.from, data.to).map((name) => ({
+              name,
+              value: num(rows.find((r) => r[0] === name)?.[3]),
+            })),
           },
         });
       }
@@ -599,7 +639,8 @@ export const reportFn = createServerFn({ method: "POST" })
       if (type === "estoque" || type === "minimo") {
         const rows = (
           await sql.query<Row>(
-            `select p.name, v.color, v.size, i.quantity, p.min_stock, st.name as store,
+            `select p.name, v.color, v.size, i.quantity, st.name as store,
+                  greatest(i.min_stock, p.min_stock) as min_stock,
                   coalesce(v.cost, p.cost) as cost
              from inventories i
              join product_variants v on v.id = i.variant_id
@@ -630,8 +671,21 @@ export const reportFn = createServerFn({ method: "POST" })
         ]);
         return pack({
           title: type === "minimo" ? "Estoque abaixo do mínimo" : "Posição de estoque",
-          columns: ["Produto", "Cor", "Tam.", "Qtd", "Mínimo", "Valor", "Loja"],
+          columns: ["Produto", "Cor", "Tam.", "Qtd", "Mínimo", "Valor a custo", "Loja"],
           rows,
+          // O minimo e de cada item; somado, nao diz nada.
+          totals: { 4: null },
+          ...(type === "minimo"
+            ? {
+                kpis: [
+                  { label: "Itens abaixo do mínimo", value: String(rows.length) },
+                  {
+                    label: "Peças para voltar ao mínimo",
+                    value: formatQty(rows.reduce((a, r) => a + Math.max(0, num(r[4]) - num(r[3])), 0)),
+                  },
+                ],
+              }
+            : {}),
           kinds: ["text", "text", "text", "qty", "qty", "money", "text"],
         });
       }
@@ -648,7 +702,7 @@ export const reportFn = createServerFn({ method: "POST" })
                              and ($4::int is null or s.store_id = $4)),0)`;
         const rows = (
           await sql.query<Row>(
-            `select p.name,
+            `select concat_ws(' · ', p.name, nullif(v.color, ''), nullif(v.size, '')) as name,
                   coalesce(sum(i.quantity),0) as stock,
                   ${soldSql} as sold
              from product_variants v
@@ -676,7 +730,8 @@ export const reportFn = createServerFn({ method: "POST" })
           caso especial.
         */
           const cover = stock > 0 && sold > 0 ? (stock * days) / sold : 0;
-          return [String(r.name), stock, sold, giro, cover];
+          // Duas casas no giro e dia inteiro na cobertura: "53,667 dias" e precisao que o dado nao tem.
+          return [String(r.name), stock, sold, Math.round(giro * 100) / 100, Math.round(cover)];
         });
         return pack({
           title: "Giro de estoque",
@@ -762,10 +817,11 @@ export const reportFn = createServerFn({ method: "POST" })
           ]),
         ];
         const order = ["A vencer", "1–30 dias", "31–60 dias", "61–90 dias", "90+ dias"];
-        const chartData = order.map((name) => ({
-          name,
-          value: rows.filter((r) => r[4] === name).reduce((a, r) => a + num(r[3]), 0),
-        }));
+        const faixas = (tipo: string) =>
+          order.map((name) => ({
+            name,
+            value: rows.filter((r) => r[0] === tipo && r[4] === name).reduce((a, r) => a + num(r[3]), 0),
+          }));
         return pack({
           title: "Aging de títulos",
           columns: ["Tipo", "Descrição", "Vencimento", "Saldo", "Faixa"],
@@ -781,7 +837,15 @@ export const reportFn = createServerFn({ method: "POST" })
               ),
             },
           ],
-          chart: { kind: "bar", data: chartData },
+          // Uma lista por tipo: o grafico somava o que a loja tem a receber com
+          // o que tem a pagar, um total que nao quer dizer nada.
+          chart: {
+            kind: "pair",
+            groups: [
+              { label: "A receber", data: faixas("Receber") },
+              { label: "A pagar", data: faixas("Pagar") },
+            ],
+          },
         });
       }
 

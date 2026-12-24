@@ -79,10 +79,11 @@ Toda mutation de negócio: `requireTenant` → `assertCan` → SQL com
    `src/lib/tax.ts`. MEI não retém ISS da mesma forma que PJ.
 8. **Idioma da UI:** pt-BR. Toasts e erros para o operador, não para o
    desenvolvedor.
-9. **Tipografia editorial:** Outfit (corpo), Syne (títulos), IBM Plex Mono
-   (cupom). Kicker = classe `ed-label` (11px, uppercase, tracking 0.14em).
-   Não voltar para Inter / Plus Jakarta / Fraunces. Não meter terceira família
-   de texto.
+9. **Tipografia:** Outfit (corpo e números), Syne (títulos), IBM Plex Mono
+   (cupom). Título de cartão ou bloco = `ed-title`; rótulo de apoio =
+   `ed-label` (13px, caixa normal). Maiúscula espaçada só no login, que está
+   congelado, e nas peças impressas. Não voltar para Inter / Plus Jakarta /
+   Fraunces. Não meter terceira família de texto.
 10. **Login (tela dividida, item 165/166):** `.login-hero` (foto
     `/public/login-store.webp`, `object-fit: cover`, `object-position: 63%
     38%`) à esquerda a partir de `lg` (1024px); `.login-form-panel` (fundo
@@ -90,14 +91,20 @@ Toda mutation de negócio: `requireTenant` → `assertCan` → SQL com
     formulário. Não recortar rostos ao reajustar `object-position`.
 11. **Design é sistêmico.** Mudança visual que vale pra "todas as telas" entra
     em `src/components/ui/*`, `src/components/shared.tsx`, `app-shell.tsx` ou
-    nos tokens do `styles.css` — não tela por tela. Os KPIs seguem chapados de
-    propósito (`.kpi-card` zera `box-shadow`/borda pro filete editorial), mesmo
-    com `Card` tendo `shadow-soft` por padrão.
+    nos tokens do `styles.css` — não tela por tela. Os KPIs são UMA faixa
+    elevada (`.kpi-grid`, com divisórias), nunca cartões soltos nem chapados no
+    fundo. Raio: controles 8px, cartões 10–14px, diálogos 20px.
 12. **`prefers-reduced-motion` é tratado globalmente** por um reset em
     `styles.css` (`*`, `::before`, `::after` com duração mínima). Vale pros
     keyframes daqui **e** pro `tw-animate-css` (diálogos, abas, card do
     login), que não trata isso sozinho. Não precisa guardar animação nova
     caso a caso — e não remova o reset achando que é redundante.
+13. **Impressão isola com `display: none`,** no `@media print` do fim do
+    `styles.css`: some tudo que não é ancestral nem conteúdo da peça
+    (`.receipt-sheet`, `.tags-sheet`, `.closure-sheet`, `.report-sheet`). Peça
+    nova entra nos dois seletores. Não volte ao `visibility: hidden` com
+    posição absoluta: o cupom do PDV saía sem itens e sem total. Confira em
+    PDF no papel certo (80mm e A4), porque na tela o defeito não aparece.
 
 ## Domínio rápido
 
@@ -9330,7 +9337,8 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
        conteúdo não relacionado ao redor (abrir caixa, histórico de
        movimentações, fechamentos recentes) que também imprimiria
        junto. Novo `.closure-sheet` (`styles.css`) replica o mesmo truque
-       de `visibility` que `.receipt-sheet`/`.tags-sheet` já usam,
+       de `visibility` que `.receipt-sheet`/`.tags-sheet` já usam
+       (**trocado no item 219**, ver invariante 13),
        aplicado só no cartão do resultado (`ResultadoFechamento` em
        `caixa.tsx`); o próprio botão "Imprimir fechamento" ganhou
        `no-print`.
@@ -10047,6 +10055,9 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      pra passar.
 
      **Conclusão**: os dois eixos que "acesso limitado" podia significar
+     **CORRIGIDO no item 218: o eixo LOJA NÃO estava correto.** As leituras
+     do servidor aceitavam loja vazia (= empresa inteira) e as ações por id
+     não conferiam a loja do registro.
      — por CARGO (o que itens 198/199 fecharam) e por LOJA (este item,
      já correto) — estão cobertos. Nenhuma mudança de código nesta
      entrada; é documentação de verificação, mesmo padrão do item 194.
@@ -10552,6 +10563,11 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      condição de corrida) → 0045 reforça as policies (RLS ainda
      desativada) → 0046 reativa (estável).
 
+     **Causa raiz encontrada no item 218: não era corrida.** Depois da
+     primeira transação que usa `set_config(..., true)`, a GUC volta como
+     `''` (não NULL) naquela conexão, sempre. O `nullif` é a correção certa.
+     O texto abaixo é o que se sabia na época.
+
      **A causa raiz da condição de corrida nunca foi confirmada com
      certeza** — só contornada pelo reforço defensivo. Fica registrado
      como dívida técnica: se o mesmo padrão de erro aparecer em algum
@@ -10722,6 +10738,109 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
        acima não isolou esse custo especificamente porque as 5 rotas
        testadas não passam pesado por esses arquivos.
 
+218. **Revisão geral do sistema (2026-12-23): defeitos de dinheiro,
+     isolamento por loja e RLS, com teste contra o banco de verdade.**
+
+     **Ferramenta nova**: `src/lib/server/testing/harness.ts` roda os
+     handlers REAIS contra as migrations REAIS num PGlite descartável, com
+     papel comum (RLS vale) e sessão em UTC, igual à produção. O PGlite do
+     `vite dev` é superusuário e ignora RLS: por isso os defeitos abaixo não
+     apareciam no desenvolvimento. Testes em `src/lib/server/review.test.ts`.
+     Regra nova com SQL ganha teste ali, não só em função pura.
+
+     **Corrigido, com teste** (defeitos reproduzidos no código anterior):
+     - `loadTenant` lia `stores` fora do escopo da empresa: com RLS voltava
+       vazio, e `defaultStoreId` podia ficar 0.
+     - Sessão do banco em UTC: venda depois das 21h caía no dia seguinte.
+       `getTenantSql` agora fixa `America/Sao_Paulo`.
+     - Devolução creditava o preço cheio, ignorando o desconto do fechamento
+       (`src/lib/return-value.ts`). Segunda devolução parcial cortava a
+       comissão duas vezes.
+     - Checkout aceitava pagamento acima do total, desconto negativo e
+       produto excluído.
+     - Fluxo de caixa ignorava devolução em dinheiro; despesa gerada por
+       comissão podia ser cancelada sozinha.
+     - Produtos mais vendidos, ABC e categoria somavam bruto de desconto do
+       fechamento (`ITEM_NET`, insight.ts).
+     - Membro preso a uma loja lia a empresa inteira e mexia em registro de
+       outra loja. Agora: `scopeStore` (leituras) e `assertRecordStore`
+       (ações por id), em `context.ts`. **Toda função nova com loja usa os
+       dois.**
+     - Sino entregava aviso de financeiro/venda a qualquer papel. Migration
+       `0053_notifications_store.sql` (coluna nula, aditiva).
+
+     **Corrigido, sem teste possível no PGlite (uma conexão só)**: trava
+     `for share` no caixa contra fechamento simultâneo; timeout e listener de
+     erro nos pools.
+
+     **Mudanças que o lojista percebe**: relatórios por produto podem cair
+     (agora líquidos); "Saídas" do fluxo inclui devolução em dinheiro; membro
+     preso a uma loja não vê título sem loja. Devolução antiga mantém o valor
+     gravado (sem backfill).
+
+     **Em aberto, depende de decisão do dono**:
+     - Cancelar/devolver em dinheiro com o caixa fechado não registra a saída.
+     - Comissão já paga não é estornada em cancelamento/devolução.
+     - Vendedor pode aumentar o limite de crédito do cliente
+       (`customers.write`), o que contorna o bloqueio do crediário.
+     - Não existe CI: `.github/workflows` nunca foi criado.
+
+219. **Passe de design (2026-12-23): sistema visual, navegação, fluxo de
+     compra, teclado e impressão.** Medido no build de produção, 17 telas em
+     1366×768, contra o build anterior.
+
+     | Medida | Antes | Depois |
+     | --- | --- | --- |
+     | Itens do menu visíveis sem rolar | 12 de 17 | 17 de 17 |
+     | Altura do título da página | 90, 116 ou 134px | 82px em todas |
+     | Vendas visíveis na lista | 6 | 9 |
+     | Relatórios: início da tabela | 1411px | 784px |
+     | Contorno dos campos (mínimo 3:1) | 1,08:1 | 3,05:1 |
+     | Textos abaixo do contraste mínimo | 11 | 0 (claro e escuro) |
+
+     **Defeitos que já estavam publicados, corrigidos aqui**:
+     - **Cupom do PDV em 80mm imprimia só o cabeçalho**, sem itens e sem
+       TOTAL; etiqueta saía sem código de barras; relatório perdia um terço da
+       folha. Ver invariante 13. Testado em PDF, não em impressora física.
+     - **Tab preso no fornecedor** em "Novo pedido", "Nova conta" e "Novo
+       produto": a lista do `SearchPicker` saía da tela durante o `blur`, o
+       Radix via o foco solto e o puxava de volta. A lista agora fecha 160ms
+       depois. Qualquer painel que feche no `blur` dentro de um Dialog tem o
+       mesmo risco.
+     - **"Finalizar venda" cortado no PDV tablet** em 1024×768. As ações ficam
+       presas na base (`.pdvt-actions`).
+     - **Ticket médio de Por vendedor e Por cliente somava as médias.**
+       `ReportPack.totals` traz o total certo; coluna que é razão usa
+       `ratioCol`, e o rodapé do Aging deixou de somar receber com pagar.
+     - **"Failed to fetch" na tela** quando a rede cai: cerca de 60 pontos passaram a
+       usar `mensagemDeErro` (`run-action.ts`). Não escreva mais
+       `e instanceof Error ? e.message : ...` em tela.
+
+     **PDV**: saíram os dois avisos vermelhos do item 109 ("Informe o CPF/CNPJ
+     na nota…" e "Informe a forma de pagamento…"). O bloqueio continua igual; o
+     diálogo que abre já é a pergunta. Erro de verdade (estoque, valor
+     inválido, caixa fechado) continua em vermelho.
+
+     **Fluxo de compra**: `purchase-dialog.tsx` cria E edita pedido (o servidor
+     já aceitava `id`, a tela não usava; o orçamento da sugestão mandava
+     "revisar" sem ter onde). `variant-picker.tsx` escolhe cor e tamanho e
+     aceita leitor de código. Regra pura em `lib/purchase-draft.ts`, com teste.
+
+     **Peças novas para reaproveitar**: `charts.tsx`, `toolbar.tsx`,
+     `target-meter.tsx`, `no-access.tsx` (`NoAccess`, `GatedLink`),
+     `PanelSkeleton` e `QueryError` com "Tentar de novo" (`shared.tsx`).
+     `blockedNav` (`nav.ts`) barra por URL a tela que o menu do papel esconde.
+     A segurança continua no servidor (`assertCan`); isto é só a saída da tela.
+
+     **Convenções**: `DialogFooter` é fixo na base; o diálogo tem uma altura
+     máxima só, não a redefina por tela. Paleta de gráfico validada para
+     daltonismo (`chart.ts`): não troque uma cor sem repetir a validação. PDV
+     mantém linguagem própria; login congelado.
+
+     **Ambiente**: com `DATABASE_URL` definida na máquina, `npm run dev` usa o
+     Postgres de verdade, não o PGlite. Reiniciar o servidor não aplica
+     migration nesse caso: é `npm run db:migrate`.
+
 ## Como a próxima IA deve trabalhar
 
 - Mudança pequena e verificável; `npm run typecheck` depois de TS.
@@ -10733,7 +10852,7 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
   `commission.test.ts` (41 testes de retenção e comissão) ficaram fora da
   suíte sem ninguém notar.
 - `npm run test:scripts` roda os testes do andaime (`scripts/**`), fora do
-  `npm test` de propósito. **Hoje passa 193/193.** Chegou a ter 13 falhas, e
+  `npm test` de propósito. **Hoje passa 202/202.** Chegou a ter 13 falhas, e
   nenhuma era bug do produto:
   - 8 eram testes não-herméticos — `normalizeHeadContext` cai no workspace
     real quando `ctx.site` é omitido, e `applyCustomCardFromFs` procura

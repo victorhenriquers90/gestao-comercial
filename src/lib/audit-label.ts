@@ -12,7 +12,7 @@ import {
   type ReceiptMethod,
   type TargetBonusKind,
 } from "./constants.ts";
-import { formatBRL, formatDoc } from "./format.ts";
+import { formatBRL, formatDoc, formatRate } from "./format.ts";
 import { ROLE_LABELS, type Role } from "./permissions.ts";
 import { TAX_REGIME_LABELS, type TaxRegime } from "./tax.ts";
 
@@ -262,7 +262,7 @@ function show(kind: FieldKind, v: unknown): string {
     case "role":
       return ROLE_LABELS[v as Role] ?? String(v);
     case "percent":
-      return `${Number(v)}%`;
+      return formatRate(Number(v));
     case "doc":
       return formatDoc(String(v));
     case "regime":
@@ -294,7 +294,7 @@ function show(kind: FieldKind, v: unknown): string {
       return v
         .map((t) => {
           const row = (t ?? {}) as { min?: unknown; percent?: unknown };
-          return `${formatBRL(Number(row.min))}+ → ${Number(row.percent)}%`;
+          return `${formatBRL(Number(row.min))}+ → ${formatRate(Number(row.percent))}`;
         })
         .join(" · ");
     }

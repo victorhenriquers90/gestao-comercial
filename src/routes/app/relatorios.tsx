@@ -1,34 +1,28 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { FileSpreadsheet, Printer } from "lucide-react";
-import { useId, useMemo, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { useMemo, useState } from "react";
+import { BarList, TrendChart } from "@/components/charts";
 import { DataTable, EmptyState, KpiCard, PageHeader, PageSkeleton, QueryError, Td, Th } from "@/components/shared";
+import { DateRangeField, Toolbar } from "@/components/toolbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useSelection } from "@/hooks/use-selection";
-import { chartColor, chartTooltip } from "@/lib/chart";
 import { pageTitle } from "@/lib/constants";
-import { formatBRL, formatDate, formatDateTime, formatPct, formatQty } from "@/lib/format";
+import {
+  formatBRL,
+  formatDate,
+  formatDateTime,
+  formatDayMonth,
+  formatPct,
+  formatQty,
+  formatWeekday,
+} from "@/lib/format";
 import { PERIOD_OPTIONS, resolvePeriod, type PeriodKey } from "@/lib/period";
 import { listSellersFn } from "@/lib/server/party";
-import { reportFn, type ColKind } from "@/lib/server/reports";
+import { reportFn, type ColKind, type ReportPack } from "@/lib/server/reports";
 import { getTenantFn } from "@/lib/server/session";
 import { cn, num } from "@/lib/utils";
 
@@ -92,8 +86,9 @@ const ALL_TYPES = GROUPS.flatMap((g) => g.items);
   falta" (soma de maximos) -- dois totais que nao querem dizer nada e que
   alguem acabaria usando, porque aparecem em negrito embaixo de uma coluna
   de dinheiro. Os totais que fazem sentido ja estao nos KPIs do topo.
+  Em "aging", juntaria o que a loja tem a receber com o que tem a pagar.
 */
-const NO_FOOTER = new Set(["dre", "giro", "quebra"]);
+const NO_FOOTER = new Set(["dre", "giro", "quebra", "aging"]);
 const SNAPSHOT = new Set(["estoque", "minimo", "aging"]);
 
 /*
@@ -109,6 +104,27 @@ const SNAPSHOT = new Set(["estoque", "minimo", "aging"]);
   outra tabela.
 */
 const NO_SELLER = new Set(["estoque", "minimo", "giro", "pagar", "receber", "aging", "quebra"]);
+
+/** Titulo do grafico: diz O QUE as barras medem, em vez de "Visao grafica". */
+const CHART_TITLE: Record<string, string> = {
+  resumo: "Faturamento por dia",
+  vendedor: "Faturamento por vendedor",
+  produto: "Os 8 produtos de maior faturamento",
+  mais: "Os 8 produtos de maior faturamento",
+  menos: "Os 8 produtos de menor faturamento",
+  abc: "Faturamento por classe",
+  categoria: "Faturamento por categoria",
+  cliente: "Os 8 clientes que mais compraram",
+  lucro: "Lucro por dia",
+  dre: "Da receita ao resultado",
+  pagamento: "Valor por forma de pagamento",
+  aging: "Saldo por faixa de vencimento",
+  comissao: "Comissão por vendedor",
+  retencoes: "Valor por encargo",
+  quebra: "Desvio por operador",
+};
+/** Barras por grafico; o resto fica na tabela logo abaixo. */
+const MAX_BARS = 10;
 
 function formatCell(value: string | number, kind: ColKind): string {
   if (kind === "money") return formatBRL(value);
@@ -208,10 +224,10 @@ function RelatoriosPage() {
     <div className="report-sheet">
       <div className="no-print">
         <PageHeader
-          title="Relatórios gerenciais"
-          description="Resumo, ABC, DRE, giro, aging e demais visões da operação."
+          title="Relatórios"
+          description="Escolha o relatório e o período; imprima ou exporte o que está na tela."
           actions={
-            <div className="flex gap-2">
+            <>
               <Button variant="outline" onClick={() => window.print()}>
                 <Printer />
                 Imprimir / PDF
@@ -220,71 +236,95 @@ function RelatoriosPage() {
                 <FileSpreadsheet />
                 Excel
               </Button>
-            </div>
+            </>
           }
         />
+      </div>
 
-        <Card className="mb-4">
-          <CardContent className="space-y-4 p-4">
-            {GROUPS.map((g) => (
-              <div key={g.label}>
-                <p className="mb-2 ed-label">{g.label}</p>
-                <div className="flex flex-wrap gap-1.5">
+      <div className="report-layout">
+        {/* Indice ao lado: os 21 botoes que ficavam em cima empurravam o
+            relatorio inteiro para fora da primeira tela. */}
+        <nav className="report-nav no-print" aria-label="Relatórios disponíveis">
+          {GROUPS.map((g) => (
+            <div key={g.label} role="group" aria-label={g.label} className="mb-2.5">
+              <p className="mb-0.5 px-2.5 ed-label" aria-hidden>
+                {g.label}
+              </p>
+              {g.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="report-item"
+                  aria-current={type === item.id ? "true" : undefined}
+                  onClick={() => setType(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        <div className="report-body">
+          <Toolbar className="no-print">
+            <Select
+              className="report-pick w-auto min-w-48"
+              aria-label="Relatório"
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+            >
+              {GROUPS.map((g) => (
+                <optgroup key={g.label} label={g.label}>
                   {g.items.map((item) => (
-                    <Button
-                      key={item.id}
-                      type="button"
-                      size="sm"
-                      variant={type === item.id ? "default" : "outline"}
-                      onClick={() => setType(item.id)}
-                    >
+                    <option key={item.id} value={item.id}>
                       {item.label}
-                    </Button>
+                    </option>
                   ))}
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-
-        <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap gap-1.5">
-            {PERIOD_OPTIONS.map((o) => (
-              <Button
-                key={o.value}
-                type="button"
-                size="sm"
-                variant={period === o.value ? "default" : "outline"}
-                onClick={() => pickPeriod(o.value)}
-              >
-                {o.label}
-              </Button>
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              type="date"
-              value={range.from}
-              onChange={(e) => {
-                setFrom(e.target.value);
-                setPeriod("custom");
-              }}
-              className="w-40"
-            />
-            <Input
-              type="date"
-              value={range.to}
-              onChange={(e) => {
-                setTo(e.target.value);
-                setPeriod("custom");
-              }}
-              className="w-40"
-            />
+                </optgroup>
+              ))}
+            </Select>
+            {/* Posicao atual (estoque, aging): periodo que nao filtra nada nao
+                aparece -- mesma regra do vendedor (NO_SELLER). */}
+            {SNAPSHOT.has(type) ? (
+              <p className="flex h-10 items-center text-sm text-muted-foreground">
+                Posição de agora: não depende de período.
+              </p>
+            ) : (
+              <>
+                <Select
+                  className="w-auto min-w-40"
+                  aria-label="Período"
+                  value={period}
+                  onChange={(e) => pickPeriod(e.target.value as PeriodKey)}
+                >
+                  {PERIOD_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+                <DateRangeField
+                  label="Intervalo do relatório"
+                  clearable={false}
+                  from={range.from}
+                  to={range.to}
+                  onFrom={(v) => {
+                    setFrom(v);
+                    setPeriod("custom");
+                  }}
+                  onTo={(v) => {
+                    setTo(v);
+                    setPeriod("custom");
+                  }}
+                />
+              </>
+            )}
             {usaVendedor ? (
               <Select
+                aria-label="Vendedor"
                 value={sellerId ?? ""}
                 onChange={(e) => setSellerId(e.target.value ? Number(e.target.value) : null)}
-                className="w-auto min-w-48"
+                className="w-auto min-w-44"
               >
                 <option value="">Todos os vendedores</option>
                 {(sellers.data ?? []).map((s) => (
@@ -294,14 +334,7 @@ function RelatoriosPage() {
                 ))}
               </Select>
             ) : null}
-          </div>
-        </div>
-        {SNAPSHOT.has(type) ? (
-          <p className="mb-4 text-xs text-muted-foreground">
-            Esta visão é um recorte atual (posição / títulos em aberto), independente do período.
-          </p>
-        ) : null}
-      </div>
+          </Toolbar>
 
       <div className="mb-4 hidden print:block">
         <p className="text-xs tracking-wide text-muted-foreground uppercase">Gestão Comercial</p>
@@ -321,30 +354,19 @@ function RelatoriosPage() {
       ) : report.data ? (
         <ReportBody type={type} pack={report.data} />
       ) : null}
+        </div>
+      </div>
     </div>
   );
 }
 
-function ReportBody({
-  type,
-  pack,
-}: {
-  type: string;
-  pack: {
-    title: string;
-    columns: string[];
-    rows: (string | number)[][];
-    kinds: ColKind[];
-    kpis: { label: string; value: string; hint?: string }[];
-    chart: { kind: "bar" | "line" | "area"; data: { name: string; value: number }[] } | null;
-  };
-}) {
-  const { columns, rows, kinds, kpis, chart, title } = pack;
+function ReportBody({ type, pack }: { type: string; pack: ReportPack }) {
+  const { columns, rows, kinds, kpis, chart, title, totals } = pack;
   const showFooter = !NO_FOOTER.has(type) && rows.length > 1;
 
   return (
     <div>
-      <h2 className="mb-4 font-display text-xl font-medium tracking-tight print:hidden">{title}</h2>
+      <h2 className="mb-3 ed-title print:hidden">{title}</h2>
 
       {kpis.length > 0 ? (
         <div className="kpi-grid">
@@ -354,18 +376,18 @@ function ReportBody({
         </div>
       ) : null}
 
-      {chart && chart.data.length > 0 ? (
-        <Card className="mt-5 print:break-inside-avoid">
+      {chart && (chart.kind === "pair" || chart.data.length > 0) ? (
+        <Card className="mt-4 print:break-inside-avoid">
           <CardHeader>
-            <CardTitle>Visão gráfica</CardTitle>
+            <CardTitle>{CHART_TITLE[type] ?? title}</CardTitle>
           </CardHeader>
-          <CardContent className="h-64">
+          <CardContent className="pt-4">
             <ReportChartView chart={chart} />
           </CardContent>
         </Card>
       ) : null}
 
-      <div className="mt-5">
+      <div className="mt-4">
         {rows.length === 0 ? (
           <EmptyState title="Sem dados no período" description="Ajuste o intervalo, a loja ou o vendedor." />
         ) : (
@@ -425,8 +447,8 @@ function ReportBody({
                 {columns.map((_, j) => {
                   const kind = kinds[j] ?? "text";
                   if (j === 0) return <Td key={j}>Total</Td>;
-                  if (kind === "money" || kind === "qty") {
-                    const s = rows.reduce((a, r) => a + num(r[j]), 0);
+                  if ((kind === "money" || kind === "qty") && totals[j] !== null) {
+                    const s = totals[j] ?? rows.reduce((a, r) => a + num(r[j]), 0);
                     return (
                       <Td key={j} className="text-right tabular">
                         {formatCell(s, kind)}
@@ -444,65 +466,42 @@ function ReportBody({
   );
 }
 
-function ReportChartView({
-  chart,
-}: {
-  chart: { kind: "bar" | "line" | "area"; data: { name: string; value: number }[] };
-}) {
-  const gradientId = useId();
-  const axis = (
-    <>
-      <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-      <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="var(--color-muted-foreground)" />
-      <YAxis
-        tick={{ fontSize: 12 }}
-        stroke="var(--color-muted-foreground)"
-        tickFormatter={(v: number) =>
-          Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)
-        }
-      />
-      <Tooltip {...chartTooltip} formatter={(v: number) => formatBRL(v)} />
-    </>
-  );
+function ReportChartView({ chart }: { chart: NonNullable<ReportPack["chart"]> }) {
+  if (chart.kind === "pair") {
+    const scale = Math.max(...chart.groups.flatMap((g) => g.data.map((d) => d.value)));
+    return (
+      <div className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
+        {chart.groups.map((g) => (
+          <div key={g.label}>
+            <p className="mb-2.5 ed-label">{g.label}</p>
+            <BarList data={g.data} scale={scale} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (chart.kind === "area") {
+    return (
+      <div className="h-56 print:h-auto">
+        <TrendChart
+          data={chart.data.map((d) => ({
+            label: formatDayMonth(d.name),
+            title: formatWeekday(d.name),
+            value: d.value,
+            note: d.note,
+          }))}
+        />
+      </div>
+    );
+  }
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      {chart.kind === "bar" ? (
-        <BarChart data={chart.data}>
-          {axis}
-          <Bar dataKey="value" radius={[6, 6, 0, 0]}>
-            {chart.data.map((_, i) => (
-              <Cell key={i} fill={chartColor(i)} />
-            ))}
-          </Bar>
-        </BarChart>
-      ) : chart.kind === "line" ? (
-        <LineChart data={chart.data}>
-          {axis}
-          <Line
-            type="monotone"
-            dataKey="value"
-            stroke="var(--color-chart-1)"
-            strokeWidth={2}
-            dot={false}
-          />
-        </LineChart>
-      ) : (
-        <AreaChart data={chart.data}>
-          <defs>
-            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="var(--color-chart-1)" stopOpacity={0.35} />
-              <stop offset="95%" stopColor="var(--color-chart-1)" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          {axis}
-          <Area
-            type="monotone"
-            dataKey="value"
-            stroke="var(--color-chart-1)"
-            fill={`url(#${gradientId})`}
-          />
-        </AreaChart>
-      )}
-    </ResponsiveContainer>
+    <>
+      <BarList data={chart.data.slice(0, MAX_BARS)} />
+      {chart.data.length > MAX_BARS ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          As {MAX_BARS} primeiras de {chart.data.length}; todas estão na tabela.
+        </p>
+      ) : null}
+    </>
   );
 }

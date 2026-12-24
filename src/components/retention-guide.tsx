@@ -1,8 +1,8 @@
 import { Printer } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { GatedLink } from "@/components/no-access";
 import { Button } from "@/components/ui/button";
 import { DataTable, KpiCard, Td, Th } from "@/components/shared";
-import { formatBRL, formatDate, formatDoc } from "@/lib/format";
+import { formatBRL, formatDate, formatDoc, formatRate } from "@/lib/format";
 import { ISS_DEFAULT, TAX_TABLE_NOTE } from "@/lib/tax";
 import type { RetentionGuidePack } from "@/lib/server/retention";
 
@@ -25,14 +25,14 @@ export function RetentionGuide({
     <div className="report-sheet">
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
         {issRate != null ? (
-          <Link
+          <GatedLink
             to="/app/configuracoes"
-            search={{ tab: "impostos" } as never}
+            search={{ tab: "impostos" }}
             className="text-sm text-primary hover:underline"
           >
-            Alíquota ISS da loja {rate}%
+            Alíquota ISS da loja {formatRate(rate)}
             {withholdIss === false ? " · retenção desligada" : ""}
-          </Link>
+          </GatedLink>
         ) : (
           <span />
         )}

@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { panelToneClass } from "@/components/ui/panel";
 import { formatBackupAge, type SecondaryStatus } from "@/lib/backup-status";
 import { formatDateTime } from "@/lib/format";
+import { mensagemDeErro } from "@/lib/run-action";
 import { getBackupStatusFn } from "@/lib/server/backup";
 
 /**
@@ -53,9 +54,7 @@ export function BackupStatusCard() {
             Não foi possível verificar o backup
           </p>
           <p className="text-sm text-muted-foreground">
-            {status.error instanceof Error
-              ? status.error.message
-              : "Tente novamente em alguns minutos; se persistir, confira o log do servidor."}
+            {mensagemDeErro(status.error, "Tente novamente em alguns minutos; se persistir, confira o log do servidor.")}
           </p>
         </div>
       </Card>

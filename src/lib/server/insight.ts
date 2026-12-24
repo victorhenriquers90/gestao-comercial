@@ -1,9 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { assertCan, can } from "@/lib/permissions";
-import { resolvePeriod, type PeriodKey } from "@/lib/period";
+import { eachMonth, eachYmd, resolvePeriod, type PeriodKey } from "@/lib/period";
 import { num } from "@/lib/utils";
-import { assertStore, assertStoreOptional, requireTenant } from "./context";
+import { assertStore, assertStoreOptional, requireTenant, scopeStore } from "./context";
 import { ymdLocal } from "@/lib/local-date";
 
 function andEq(params: unknown[], column: string, value: number | null | undefined) {
@@ -35,37 +35,12 @@ export const RETURN_BY_SALE = `
   ) ret on true`;
 
 /**
- * Preenche com zero todo dia do periodo sem venda -- a consulta so devolve
- * linha pra dia que teve venda (`group by` em `insight.ts`), entao um
- * periodo com pouco historico (loja nova, so 1 venda no mes) virava uma
- * serie com 1 ponto so. Area/linha do Recharts nao desenha nada visivel com
- * 1 ponto isolado (sem vizinho pra tracar a linha); com a serie completa,
- * cai numa linha reta em zero com um pico no dia de verdade -- informativo
- * mesmo com pouco dado, em vez de parecer quebrado.
- *
- * Date.UTC/getUTC* de proposito, nao `new Date(iso)` local: "yyyy-MM-dd"
- * teria sido interpretado como meia-noite UTC e, em fuso negativo, voltado
- * um dia ao formatar de volta com metodos locais (mesma classe de bug ja
- * vista com colunas `@db.Date` do Prisma noutro projeto).
+ * Receita do item com o desconto do FECHAMENTO repartido (`si.total` so tem o
+ * da linha). Precisa ser liquida porque `return_items.amount` tambem e: subtrair
+ * um do outro na base cheia deixava faturamento num item todo devolvido, e o
+ * total por produto passava do faturamento das vendas. Precisa de `s` e `si`.
  */
-function fillDailySeries(
-  rows: { date: string; total: number; n: number }[],
-  from: string,
-  to: string,
-): { date: string; total: number; n: number }[] {
-  const byDate = new Map(rows.map((r) => [r.date, r]));
-  const [fy, fm, fd] = from.split("-").map(Number);
-  const [ty, tm, td] = to.split("-").map(Number);
-  const cur = new Date(Date.UTC(fy, fm - 1, fd));
-  const end = new Date(Date.UTC(ty, tm - 1, td));
-  const out: { date: string; total: number; n: number }[] = [];
-  while (cur.getTime() <= end.getTime()) {
-    const d = `${cur.getUTCFullYear()}-${String(cur.getUTCMonth() + 1).padStart(2, "0")}-${String(cur.getUTCDate()).padStart(2, "0")}`;
-    out.push(byDate.get(d) ?? { date: d, total: 0, n: 0 });
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return out;
-}
+export const ITEM_NET = "(si.total * coalesce(s.total / nullif(s.subtotal, 0), 1))";
 
 export const dashboardFn = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -93,9 +68,9 @@ export const dashboardFn = createServerFn({ method: "POST" })
       // pedido do usuario ("funcionarios... nao tendo acesso a tantas
       // informacoes do sistema, por questao de seguranca").
       const canSeeFinance = can(tenant.role, "finance.read");
-      await assertStoreOptional(sql, tenant, data.storeId);
+      const storeId = scopeStore(tenant, data.storeId);
+      await assertStoreOptional(sql, tenant, storeId);
       const range = resolvePeriod(data.period, data.from, data.to);
-      const storeId = data.storeId ?? null;
       const sellerId = data.sellerId ?? null;
 
       const kpiParams: unknown[] = [tenant.companyId, range.from, range.to];
@@ -222,7 +197,9 @@ export const dashboardFn = createServerFn({ method: "POST" })
            from sales s
            ${RETURN_BY_SALE}
           where s.company_id = $1 and s.deleted_at is null and s.status in ('finalizada','devolvida_parcial')
-            and s.sold_at >= (current_date - interval '11 months')
+            -- date_trunc: contar 11 meses a partir de hoje comecava no meio do
+            -- primeiro mes, e a primeira coluna saia pela metade.
+            and s.sold_at >= date_trunc('month', current_date) - interval '11 months'
             ${monthlyScope}
           group by 1 order by 1`,
         monthlyParams,
@@ -233,7 +210,7 @@ export const dashboardFn = createServerFn({ method: "POST" })
         // devolvida do produto certo, mais preciso que ratear por venda.
         `select si.description as name,
                 sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
-                sum(si.total - coalesce(ret.returned_amount,0)) as total
+                sum(${ITEM_NET} - coalesce(ret.returned_amount,0)) as total
            from sale_items si
            join sales s on s.id = si.sale_id
            left join lateral (
@@ -245,7 +222,7 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and s.sold_at >= $2::date and s.sold_at < ($3::date + interval '1 day')
             ${mixScope}
           group by si.description
-          order by total desc limit 6`,
+          order by total desc limit 5`,
         mixParams,
       );
       const topSellers = await sql.query<{ name: string; total: string | number; n: number }>(
@@ -274,8 +251,10 @@ export const dashboardFn = createServerFn({ method: "POST" })
         quantity: string | number;
         min_stock: string | number;
         store: string | null;
+        n: number;
       }>(
-        `select p.name || coalesce(' · ' || v.color, '') || coalesce(' ' || v.size, '') as name,
+        `select concat_ws(' · ', p.name, nullif(v.color, ''), nullif(v.size, '')) as name,
+                count(*) over()::int as n,
                 coalesce(i.quantity, 0) as quantity,
                 greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0)) as min_stock,
                 st.name as store
@@ -287,7 +266,7 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and coalesce(i.quantity, 0) <= greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0))
             and greatest(coalesce(i.min_stock, 0), coalesce(p.min_stock, 0)) > 0
           order by coalesce(i.quantity, 0) asc
-          limit 8`,
+          limit 6`,
         lowParams,
       );
       const targets = await sql.query<{
@@ -317,7 +296,9 @@ export const dashboardFn = createServerFn({ method: "POST" })
             and period_start <= current_date and period_end >= current_date
             and ($2::int is null or store_id is null or store_id = $2)
             and ($3::int is null or seller_id is null or seller_id = $3)
-          order by case when bonus_kind <> 'none' then 0 else 1 end, amount desc
+          /* A meta da loja abre a lista; com um vendedor escolhido, a dele. */
+          order by case when (seller_id is null) = ($3::int is null) then 0 else 1 end,
+                   case when bonus_kind <> 'none' then 0 else 1 end, amount desc
           limit 6`,
         [tenant.companyId, storeId, sellerId],
       );
@@ -384,11 +365,12 @@ export const dashboardFn = createServerFn({ method: "POST" })
         const remaining = Math.max(0, amount - done);
         const kind = String(t.bonus_kind ?? "none");
         const bonusValue = num(t.bonus_value);
+        const pctBonus = bonusValue.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
         let bonusHint = "";
         if (kind === "extra_percent" && bonusValue > 0) {
           bonusHint = hit
-            ? `+${bonusValue}% de bônus nas vendas`
-            : `Faltam ${remaining.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} para +${bonusValue}%`;
+            ? `+${pctBonus}% de bônus nas vendas`
+            : `Faltam ${remaining.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} para +${pctBonus}%`;
         } else if (kind === "extra_fixed" && bonusValue > 0) {
           const fixed = bonusValue.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
           bonusHint = hit
@@ -401,6 +383,8 @@ export const dashboardFn = createServerFn({ method: "POST" })
           amount,
           realized: done,
           progress: amount ? (done / amount) * 100 : 0,
+          start: String(t.period_start).slice(0, 10),
+          end: String(t.period_end).slice(0, 10),
           bonusHint,
         };
       });
@@ -437,12 +421,22 @@ export const dashboardFn = createServerFn({ method: "POST" })
           ticket: pct(num(cur?.ticket), num(prev?.ticket)),
           profit: canSeeFinance ? pct(num(cur?.profit), num(prev?.profit)) : 0,
         },
-        series: fillDailySeries(
-          series.map((s) => ({ date: s.d, total: num(s.total), n: num(s.n) })),
-          range.from,
-          range.to,
-        ),
-        monthly: monthly.map((m) => ({ month: m.m, total: num(m.total) })),
+        /*
+          A consulta so devolve linha pra dia (ou mes) que teve venda. Sem
+          completar com zero, loja nova virava uma serie de 1 ponto -- que o
+          grafico nao desenha -- e o eixo dos meses pulava de marco para maio
+          como se fossem vizinhos.
+        */
+        series: eachYmd(range.from, range.to).map((date) => {
+          const s = series.find((x) => x.d === date);
+          return { date, total: num(s?.total), n: num(s?.n) };
+        }),
+        monthly: monthly[0]
+          ? eachMonth(monthly[0].m, today.slice(0, 7)).map((month) => ({
+              month,
+              total: num(monthly.find((x) => x.m === month)?.total),
+            }))
+          : [],
         topProducts: topProducts.map((p) => ({
           name: p.name,
           qty: num(p.qty),
@@ -455,6 +449,8 @@ export const dashboardFn = createServerFn({ method: "POST" })
           minStock: num(p.min_stock),
           store: p.store ?? "—",
         })),
+        /** Quantos ha ao todo: a lista acima traz so os mais criticos. */
+        lowStockCount: num(lowStock[0]?.n),
         targets: targetRows,
       };
     });
@@ -510,7 +506,7 @@ export const myShiftFn = createServerFn({ method: "POST" })
       const top = await sql.query<{ name: string; qty: string | number; total: string | number }>(
         `select si.description as name,
                 sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
-                sum(si.total - coalesce(ret.returned_amount,0)) as total
+                sum(${ITEM_NET} - coalesce(ret.returned_amount,0)) as total
            from sale_items si
            join sales s on s.id = si.sale_id
            left join lateral (

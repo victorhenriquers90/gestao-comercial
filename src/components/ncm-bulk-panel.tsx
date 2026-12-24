@@ -1,9 +1,10 @@
+import { plural } from "@/lib/format";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { EmptyState, QueryError } from "@/components/shared";
+import { EmptyState, PanelSkeleton, QueryError } from "@/components/shared";
 import { formatNcm } from "@/lib/ncm";
 import { can } from "@/lib/permissions";
 import { runAction } from "@/lib/run-action";
@@ -38,7 +39,7 @@ export function NcmBulkPanel() {
   // products.read -- e informativo, nao grava nada.
   const podeAplicarNcm = tenant.data ? can(tenant.data.role, "products.write") : false;
 
-  if (dados.isPending) return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  if (dados.isPending) return <PanelSkeleton />;
   /*
     Sem isto, uma consulta que falhou caia no MESMO branch de "nenhuma
     pendencia" logo abaixo (`dados.data` fica undefined nos dois casos) --
@@ -63,7 +64,7 @@ export function NcmBulkPanel() {
       <div className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
         <p>
           <strong className="text-foreground">{dados.data.pendentes}</strong> de {dados.data.total}{" "}
-          produto(s) sem classificação fiscal. O código de cada tipo de peça é o contador quem
+          {dados.data.total === 1 ? "produto" : "produtos"} sem classificação fiscal. O código de cada tipo de peça é o contador quem
           informa — o sistema não sugere nenhum.
         </p>
         <p className="mt-1">
@@ -88,12 +89,12 @@ export function NcmBulkPanel() {
               <div>
                 <p className="font-medium">{g.categoria}</p>
                 <p className="mt-0.5 text-sm text-muted-foreground">
-                  {g.pendentes.length} sem NCM de {g.total} produto(s)
+                  {g.pendentes.length} sem NCM de {plural(g.total, "produto", "produtos")}
                 </p>
               </div>
               {podeAplicarNcm ? (
                 <Badge variant={selecionados.length === g.pendentes.length ? "warning" : "muted"}>
-                  {selecionados.length} selecionado(s)
+                  {plural(selecionados.length, "selecionado", "selecionados")}
                 </Badge>
               ) : null}
             </div>
@@ -121,7 +122,7 @@ export function NcmBulkPanel() {
                         applyNcmFn({
                           data: { ncm: texto, productIds: selecionados.map((p) => p.id) },
                         }),
-                      { sucesso: `NCM aplicado a ${selecionados.length} produto(s).` },
+                      { sucesso: `NCM aplicado a ${plural(selecionados.length, "produto", "produtos")}.` },
                     );
                     setOcupado(null);
                     if (!ok) return;
@@ -131,7 +132,7 @@ export function NcmBulkPanel() {
                     void qc.invalidateQueries({ queryKey: ["nfce-readiness"] });
                   }}
                 >
-                  {ocupado === chave ? "Aplicando…" : `Aplicar a ${selecionados.length} produto(s)`}
+                  {ocupado === chave ? "Aplicando…" : `Aplicar a ${plural(selecionados.length, "produto", "produtos")}`}
                 </Button>
               ) : null}
               <Button

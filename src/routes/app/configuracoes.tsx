@@ -7,13 +7,14 @@ import { CardRatesPanel } from "@/components/card-rates-panel";
 import { IssSettingsPanel } from "@/components/iss-rate";
 import { InvitePanel } from "@/components/invite-panel";
 import { ImageField } from "@/components/image-editor";
+import { DateRangeField, Toolbar } from "@/components/toolbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConfirmBar, PageHeader, PageSkeleton, QueryError } from "@/components/shared";
+import { ConfirmBar, PageHeader, PageSkeleton, PanelSkeleton, QueryError } from "@/components/shared";
 import { pageTitle } from "@/lib/constants";
 import { can, ROLE_LABELS, ROLES, SEM_PERMISSAO } from "@/lib/permissions";
 import {
@@ -32,6 +33,7 @@ import { auditChanges, auditTitle, type AuditRow } from "@/lib/audit-label";
 import { parseCnpj, maskCnpj } from "@/lib/document";
 import { clampIss, ISS_DEFAULT } from "@/lib/tax";
 import { isTaxRegime, TAX_REGIME_LABELS, type TaxRegime } from "@/lib/nfce";
+import { mensagemDeErro } from "@/lib/run-action";
 
 const CONFIG_TABS = [
   "empresa",
@@ -172,7 +174,7 @@ function ConfigPage() {
       toast.success(sucesso);
       depois?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao salvar.");
+      toast.error(mensagemDeErro(e, "Falha ao salvar."));
     } finally {
       setSalvando(null);
     }
@@ -389,7 +391,7 @@ function ConfigPage() {
                   void qc.invalidateQueries({ queryKey: ["settings"] });
                   void qc.invalidateQueries({ queryKey: ["tenant"] });
                 } catch (e) {
-                  toast.error(e instanceof Error ? e.message : "Falha");
+                  toast.error(mensagemDeErro(e));
                 }
               }}
             >
@@ -594,7 +596,7 @@ function ConfigPage() {
                           void qc.invalidateQueries({ queryKey: ["settings"] });
                         })
                         .catch((err: unknown) =>
-                          toast.error(err instanceof Error ? err.message : "Falha"),
+                          toast.error(mensagemDeErro(err)),
                         );
                     }}
                   >
@@ -621,7 +623,7 @@ function ConfigPage() {
                           void qc.invalidateQueries({ queryKey: ["settings"] });
                         })
                         .catch((err: unknown) =>
-                          toast.error(err instanceof Error ? err.message : "Falha"),
+                          toast.error(mensagemDeErro(err)),
                         );
                     }}
                   >
@@ -649,7 +651,7 @@ function ConfigPage() {
                             void qc.invalidateQueries({ queryKey: ["settings"] });
                           })
                           .catch((err: unknown) =>
-                            toast.error(err instanceof Error ? err.message : "Falha"),
+                            toast.error(mensagemDeErro(err)),
                           );
                       }}
                     >
@@ -771,46 +773,33 @@ function ConfigPage() {
         </TabsContent>
         <TabsContent value="audit">
           <Card className="p-5">
-            <div className="mb-3 flex flex-wrap items-end gap-2">
-              <Field label="Usuário" className="w-48">
-                <Select value={auditUserId} onChange={(e) => setAuditUserId(e.target.value)}>
-                  <option value="">Todos</option>
-                  {(settings.data?.members ?? []).map((m) => (
-                    <option key={m.id} value={m.user_id}>
-                      {m.name || m.email}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="De" className="w-36">
-                <Input
-                  type="date"
-                  value={auditFrom}
-                  onChange={(e) => setAuditFrom(e.target.value)}
-                />
-              </Field>
-              <Field label="Até" className="w-36">
-                <Input type="date" value={auditTo} onChange={(e) => setAuditTo(e.target.value)} />
-              </Field>
-              {auditUserId || auditFrom || auditTo ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setAuditUserId("");
-                    setAuditFrom("");
-                    setAuditTo("");
-                  }}
-                >
-                  Limpar filtros
-                </Button>
-              ) : null}
-            </div>
+            <Toolbar>
+              <Select
+                aria-label="Usuário"
+                className="w-auto"
+                value={auditUserId}
+                onChange={(e) => setAuditUserId(e.target.value)}
+              >
+                <option value="">Todos os usuários</option>
+                {(settings.data?.members ?? []).map((m) => (
+                  <option key={m.id} value={m.user_id}>
+                    {m.name || m.email}
+                  </option>
+                ))}
+              </Select>
+              <DateRangeField
+                label="Período da auditoria"
+                from={auditFrom}
+                to={auditTo}
+                onFrom={setAuditFrom}
+                onTo={setAuditTo}
+              />
+            </Toolbar>
             <div className="space-y-2 text-sm">
               {audit.isError ? (
                 <p className="py-2 text-destructive">Não foi possível carregar a auditoria.</p>
               ) : audit.isPending ? (
-                <p className="py-2 text-muted-foreground">Carregando...</p>
+                <PanelSkeleton />
               ) : auditRows.length === 0 ? (
                 <p className="py-2 text-muted-foreground">
                   {auditUserId || auditFrom || auditTo
@@ -847,7 +836,7 @@ function ConfigPage() {
                   disabled={audit.isFetchingNextPage}
                   onClick={() => audit.fetchNextPage()}
                 >
-                  {audit.isFetchingNextPage ? "Carregando..." : "Carregar mais"}
+                  {audit.isFetchingNextPage ? "Carregando…" : "Carregar mais"}
                 </Button>
               </div>
             ) : null}
@@ -889,7 +878,7 @@ function ConfigPage() {
               toast.success(`${alvo.label} desativado: não consegue mais entrar.`);
               void qc.invalidateQueries({ queryKey: ["settings"] });
             })
-            .catch((err: unknown) => toast.error(err instanceof Error ? err.message : "Falha"));
+            .catch((err: unknown) => toast.error(mensagemDeErro(err)));
         }}
       />
     </div>

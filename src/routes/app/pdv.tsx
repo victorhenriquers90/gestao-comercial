@@ -250,7 +250,7 @@ function PdvScreen() {
                   R$
                 </span>
                 <Input
-                  className="h-9 w-32 rounded-sm pl-9 tabular"
+                  className="h-9 w-32 rounded-md pl-9 tabular"
                   inputMode="decimal"
                   placeholder="0,00"
                   value={openAmt}
@@ -258,7 +258,7 @@ function PdvScreen() {
                 />
               </span>
             </label>
-            <Button type="submit" className="h-9 rounded-sm" disabled={openingCaixa}>
+            <Button type="submit" className="h-9 rounded-md" disabled={openingCaixa}>
               {openingCaixa ? "Abrindo…" : "Abrir caixa"}
             </Button>
           </form>

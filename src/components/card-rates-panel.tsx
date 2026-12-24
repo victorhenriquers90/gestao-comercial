@@ -8,6 +8,7 @@ import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { CARD_BRANDS } from "@/lib/constants";
 import { DEFAULT_CARD_RATES, MAX_INSTALLMENTS, MAX_SETTLEMENT_DAYS } from "@/lib/card";
+import { mensagemDeErro } from "@/lib/run-action";
 import { listCardRatesFn, saveCardRatesFn } from "@/lib/server/commerce";
 
 type Linha = {
@@ -92,7 +93,7 @@ export function CardRatesPanel() {
       await qc.invalidateQueries({ queryKey: ["card-rates"] });
       toast.success(r.total === 0 ? "Taxas removidas — voltou ao padrão." : "Taxas salvas.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível salvar as taxas.");
+      toast.error(mensagemDeErro(e, "Não foi possível salvar as taxas."));
     } finally {
       setSalvando(false);
     }

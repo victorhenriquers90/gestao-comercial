@@ -88,3 +88,42 @@ export function resolvePeriod(
     prevTo: ymd(prevEnd),
   };
 }
+
+/** Todo dia de `from` a `to` ("yyyy-MM-dd"), as duas pontas incluidas. */
+export function eachYmd(from: string, to: string): string[] {
+  const out: string[] = [];
+  // UTC de proposito: "yyyy-MM-dd" e lido como meia-noite UTC, e formatar de
+  // volta com metodo local, em fuso negativo, devolveria o dia anterior.
+  const fim = Date.parse(to);
+  for (let t = Date.parse(from); t <= fim; t += 86400000) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
+/** Todo mes de `from` a `to` ("yyyy-MM"), as duas pontas incluidas. */
+export function eachMonth(from: string, to: string): string[] {
+  const out: string[] = [];
+  let [y, m] = from.split("-").map(Number) as [number, number];
+  for (let ym = from; ym <= to && out.length < 600; ) {
+    out.push(ym);
+    if (++m > 12) [y, m] = [y + 1, 1];
+    ym = `${y}-${String(m).padStart(2, "0")}`;
+  }
+  return out;
+}
+
+/**
+ * Quanto do periodo ja passou (hoje conta como passado) e quantos dias faltam.
+ * E o que diz se 58% da meta e bom: no dia 10 e otimo, no dia 28 nao.
+ * No ultimo dia `daysLeft` e 0 mas ainda da para vender: `over` so vira true depois.
+ */
+export function periodPace(
+  start: string,
+  end: string,
+  today = ymd(new Date()),
+): { elapsedPct: number; daysLeft: number; over: boolean } {
+  const dias = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+  const total = dias(start, end) + 1;
+  if (!(total > 0)) return { elapsedPct: 100, daysLeft: 0, over: true };
+  const passados = Math.min(total, Math.max(0, dias(start, today) + 1));
+  return { elapsedPct: (passados / total) * 100, daysLeft: total - passados, over: today > end };
+}

@@ -15,10 +15,11 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Field, Input } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConfirmBar, DataTable, EmptyState, KpiCard, Pager, PageHeader, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { ConfirmBar, DataTable, EmptyState, KpiCard, Pager, PageHeader, PageSkeleton, QueryError, Td, TdActions, Th, ThActions, toggleSort, type SortState } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { useSelection } from "@/hooks/use-selection";
 import { ACCOUNT_STATUS_LABELS, pageTitle } from "@/lib/constants";
-import { formatBRL, formatDateTime, formatDoc } from "@/lib/format";
+import { formatBRL, formatDateTime, formatDoc, formatPhone, formatRate } from "@/lib/format";
 import { parseBrDocument, sellerDocKind, maskCnpj } from "@/lib/document";
 import { can } from "@/lib/permissions";
 import { parseTaxBreakdown, TAX_REGIME_LABELS, TAX_REGIMES, clampIss, ISS_DEFAULT, issSellerHint, MEI_ISS_NOTE, type TaxRegime } from "@/lib/tax";
@@ -27,6 +28,7 @@ import { listSellersFn, saveSellerFn } from "@/lib/server/party";
 import { retentionGuideFn } from "@/lib/server/retention";
 import { getSettingsFn, getTenantFn } from "@/lib/server/session";
 import { resolvePeriod } from "@/lib/period";
+import { mensagemDeErro } from "@/lib/run-action";
 
 export const Route = createFileRoute("/app/vendedores")({
   head: () => ({ meta: [{ title: pageTitle("Vendedores") }] }),
@@ -194,7 +196,7 @@ function VendedoresPage() {
       if (res.slips?.length) setSlips(res.slips);
       refreshPay();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     }
   }
 
@@ -207,7 +209,7 @@ function VendedoresPage() {
       if (res.slips?.length) setSlips(res.slips);
       refreshPay();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     }
   }
 
@@ -330,20 +332,21 @@ function VendedoresPage() {
               hint={pendingTotal !== pendingNet ? `bruto ${formatBRL(pendingTotal)}` : undefined}
             />
           </div>
-          <Input
-            className="mb-block max-w-sm"
-            placeholder="Nome, e-mail ou telefone"
-            aria-label="Buscar vendedor por nome, e-mail ou telefone"
-            value={equipeQ}
-            onChange={(e) => {
-              setEquipeQ(e.target.value);
-              setEquipePage(0);
-            }}
-          />
+          <Toolbar>
+            <SearchField
+              label="Buscar vendedor por nome, e-mail ou telefone"
+              placeholder="Nome, e-mail ou telefone"
+              value={equipeQ}
+              onChange={(v) => {
+                setEquipeQ(v);
+                setEquipePage(0);
+              }}
+            />
+          </Toolbar>
           {rankedFiltered.length === 0 ? (
             <EmptyState
               icon={equipeTermo ? undefined : BadgePercent}
-              title={equipeTermo ? `Nenhum vendedor encontrado para “${equipeQ.trim()}”.` : "Nenhum vendedor cadastrado."}
+              title={equipeTermo ? `Nenhum vendedor encontrado para “${equipeQ.trim()}”` : "Nenhum vendedor cadastrado"}
               description={
                 equipeTermo ? undefined : "Cadastre o primeiro vendedor para simular comissão, receber e pagar."
               }
@@ -364,7 +367,7 @@ function VendedoresPage() {
                 <Th className="col-num" sortKey="month_revenue" sort={teamSort} onSort={onTeamSort}>Faturamento no mês</Th>
                 <Th className="col-num" sortKey="month_commission" sort={teamSort} onSort={onTeamSort}>Bruto</Th>
                 <Th className="col-num" sortKey="pending" sort={teamSort} onSort={onTeamSort}>Pendente líq.</Th>
-                <Th></Th>
+                <ThActions />
               </tr>
             }
           >
@@ -381,31 +384,29 @@ function VendedoresPage() {
                     <span className="mt-0.5 block text-xs text-muted-foreground">{formatDoc(s.document)}</span>
                   ) : null}
                 </Td>
-                <Td>{s.phone ?? s.email ?? "—"}</Td>
+                <Td>{s.phone ? formatPhone(s.phone) : (s.email ?? "—")}</Td>
                 <Td>
                   <p>{TAX_REGIME_LABELS[(s.tax_regime as TaxRegime) || "none"] ?? s.tax_regime}</p>
                   <p className="text-xs text-muted-foreground">
                     {issSellerHint(s.tax_regime, s.iss_rate, companyIss)}
                   </p>
                 </Td>
-                <Td className="tabular col-num">{s.commission_pct}%</Td>
+                <Td className="tabular col-num">{formatRate(s.commission_pct)}</Td>
                 <Td className="tabular col-num">{formatBRL(s.month_revenue)}</Td>
                 <Td className="tabular col-num">{formatBRL(s.month_commission)}</Td>
                 <Td className="tabular col-num">{formatBRL(s.pending_net ?? s.pending_commission)}</Td>
-                <Td>
-                  <div className="flex flex-wrap justify-end gap-1">
-                    {s.pending_commission > 0.009 && podePagarComissao ? (
-                      <Button size="sm" onClick={() => setPayConfirm({ kind: "all", sellerId: s.id })}>
-                        Pagar
-                      </Button>
-                    ) : null}
-                    {podeGerenciarVendedores ? (
-                      <Button size="sm" variant="outline" onClick={() => startSeller(s)}>
-                        Editar
-                      </Button>
-                    ) : null}
-                  </div>
-                </Td>
+                <TdActions>
+                  {podeGerenciarVendedores ? (
+                    <Button size="sm" variant="ghost" onClick={() => startSeller(s)}>
+                      Editar
+                    </Button>
+                  ) : null}
+                  {s.pending_commission > 0.009 && podePagarComissao ? (
+                    <Button size="sm" variant="outline" onClick={() => setPayConfirm({ kind: "all", sellerId: s.id })}>
+                      Pagar
+                    </Button>
+                  ) : null}
+                </TdActions>
               </tr>
             ))}
           </DataTable>
@@ -419,8 +420,21 @@ function VendedoresPage() {
           />
         </TabsContent>
         <TabsContent value="pagamentos">
-          <div className="mb-3 flex flex-wrap gap-2">
-            <Select value={sellerFilter} onChange={(e) => setSellerFilter(e.target.value)} className="max-w-xs">
+          <Toolbar
+            actions={
+              (statusFilter === "pendente" || statusFilter === "") && podePagarComissao && pendingTotal > 0.009 ? (
+                <Button variant="outline" onClick={() => setPayConfirm({ kind: "all" })}>
+                  Pagar pendentes
+                </Button>
+              ) : undefined
+            }
+          >
+            <Select
+              aria-label="Vendedor"
+              value={sellerFilter}
+              onChange={(e) => setSellerFilter(e.target.value)}
+              className="w-auto min-w-48"
+            >
               <option value="">Todos os vendedores</option>
               {sellers.map((s) => (
                 <option key={s.id} value={String(s.id)}>
@@ -428,21 +442,21 @@ function VendedoresPage() {
                 </option>
               ))}
             </Select>
-            <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-40">
-              <option value="">Todas</option>
+            <Select
+              aria-label="Situação da comissão"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-auto min-w-40"
+            >
+              <option value="">Todas as situações</option>
               <option value="pendente">Pendentes</option>
               <option value="pago">Pagas</option>
               <option value="cancelado">Canceladas</option>
             </Select>
-            {(statusFilter === "pendente" || statusFilter === "") && podePagarComissao ? (
-              <Button variant="outline" onClick={() => setPayConfirm({ kind: "all" })}>
-                Pagar pendentes
-              </Button>
-            ) : null}
-          </div>
+          </Toolbar>
           {!commissionItems.length ? (
             <EmptyState
-              title="Nenhuma comissão neste filtro."
+              title="Nenhuma comissão neste filtro"
               description="Comissões aparecem aqui automaticamente quando uma venda é finalizada no PDV."
             />
           ) : (
@@ -457,7 +471,7 @@ function VendedoresPage() {
                 <Th className="col-num" sortKey="net" sort={commissionSort} onSort={onCommissionSort}>Líquido</Th>
                 <Th>Status</Th>
                 <Th sortKey="date" sort={commissionSort} onSort={onCommissionSort}>Data</Th>
-                <Th></Th>
+                <ThActions />
               </tr>
             }
           >
@@ -478,7 +492,7 @@ function VendedoresPage() {
                   </Badge>
                 </Td>
                 <Td>{formatDateTime(c.createdAt)}</Td>
-                <Td>
+                <TdActions>
                   {c.status === "pendente" && podePagarComissao ? (
                     <Button size="sm" variant="outline" onClick={() => setPayConfirm({ kind: "one", id: c.id })}>
                       Pagar
@@ -495,7 +509,7 @@ function VendedoresPage() {
                       Recibo
                     </Button>
                   )}
-                </Td>
+                </TdActions>
               </tr>
             ))}
           </DataTable>
@@ -515,7 +529,7 @@ function VendedoresPage() {
       </Tabs>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{form.id ? "Editar vendedor" : "Novo vendedor"}</DialogTitle>
           </DialogHeader>
@@ -663,7 +677,7 @@ function VendedoresPage() {
               setOpen(false);
               void qc.invalidateQueries({ queryKey: ["sellers"] });
               } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Falha");
+                toast.error(mensagemDeErro(e));
               }
             }}
           >
@@ -713,7 +727,7 @@ function VendedoresPage() {
       </Dialog>
 
       <Dialog open={slips != null} onOpenChange={(v) => !v && setSlips(null)}>
-        <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{slips && slips.length > 1 ? "Recibos de comissão" : "Recibo de comissão"}</DialogTitle>
           </DialogHeader>

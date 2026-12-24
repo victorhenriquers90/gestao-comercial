@@ -14,11 +14,10 @@ export function ShiftDashboard({ shift, companyName }: { shift: Shift; companyNa
     <div>
       <PageHeader
         title="Dashboard"
-        description={companyName}
-        subtitle={
+        description={
           shift.open
-            ? `Seu turno, aberto desde as ${formatTime(shift.openedAt)}.`
-            : "Seu turno aparece aqui quando o caixa estiver aberto."
+            ? `${companyName} · seu turno, aberto desde as ${formatTime(shift.openedAt)}`
+            : `${companyName} · seu turno aparece aqui quando o caixa estiver aberto`
         }
       />
 
@@ -28,13 +27,13 @@ export function ShiftDashboard({ shift, companyName }: { shift: Shift; companyNa
             <KpiCard
               label="Faturamento do turno"
               value={formatBRL(shift.revenue)}
-              hint={`Aberto desde ${formatTime(shift.openedAt)}`}
+              hint="só as vendas que você registrou"
             />
-            <KpiCard label="Vendas" value={String(shift.salesCount)} hint="registradas por você" />
+            <KpiCard label="Vendas" value={String(shift.salesCount)} />
             <KpiCard label="Ticket médio" value={formatBRL(shift.ticket)} />
           </div>
 
-          <Card className="mt-6">
+          <Card className="mt-5">
             <CardHeader>
               <CardTitle>Produtos mais vendidos no turno</CardTitle>
             </CardHeader>

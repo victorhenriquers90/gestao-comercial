@@ -5,12 +5,14 @@ import { ncmValidSql, parseCfop, parseNcm } from "@/lib/ncm";
 import { num } from "@/lib/utils";
 import {
   assertOwned,
+  assertRecordStore,
   assertStore,
   assertVariants,
   audit,
   auditUpdate,
   nextNumber,
   requireTenant,
+  scopeStore,
 } from "./context";
 import { applyStockChange } from "./stock";
 import { parseBarcode } from "@/lib/check-digit";
@@ -697,8 +699,9 @@ export const listStockFn = createServerFn({ method: "POST" })
     // e "Abaixo do minimo", que sao exatamente os alertas que deveriam
     // pegar esse caso.
     let storeSql = "";
-    if (data.storeId != null) {
-      params.push(data.storeId);
+    const storeId = scopeStore(tenant, data.storeId);
+    if (storeId != null) {
+      params.push(storeId);
       storeSql = ` and i.store_id = $${params.length}`;
     }
     const raw = data.q?.trim() || "";
@@ -837,7 +840,7 @@ export const listMovementsFn = createServerFn({ method: "POST" })
         limit $5 offset $6`,
       [
         tenant.companyId,
-        data.storeId ?? null,
+        scopeStore(tenant, data.storeId),
         data.variantId ?? null,
         data.type ?? null,
         data.page.limit,
@@ -907,21 +910,25 @@ export const adjustStockFn = createServerFn({ method: "POST" })
     const [settings] = await sql<{ allow_negative_stock: boolean }>`
       select allow_negative_stock from company_settings where company_id = ${tenant.companyId}
     `;
-    const res = await applyStockChange(sql, {
-      companyId: tenant.companyId,
-      storeId: data.storeId,
-      variantId: data.variantId,
-      delta,
-      type: data.type,
-      userId: tenant.userId,
-      note: data.note,
-      allowNegative: data.type === "ajuste" || Boolean(settings?.allow_negative_stock),
+    // Saldo e auditoria juntos: ajuste sem registro de quem fez e o caso que
+    // a auditoria existe pra cobrir.
+    return sql.transaction(async (sql) => {
+      const res = await applyStockChange(sql, {
+        companyId: tenant.companyId,
+        storeId: data.storeId,
+        variantId: data.variantId,
+        delta,
+        type: data.type,
+        userId: tenant.userId,
+        note: data.note,
+        allowNegative: data.type === "ajuste" || Boolean(settings?.allow_negative_stock),
+      });
+      await audit(sql, tenant, "stock.adjust", "inventory", data.variantId, null, {
+        ...data,
+        ...res,
+      });
+      return res;
     });
-    await audit(sql, tenant, "stock.adjust", "inventory", data.variantId, null, {
-      ...data,
-      ...res,
-    });
-    return res;
   });
 
 export const transferStockFn = createServerFn({ method: "POST" })
@@ -1009,6 +1016,7 @@ export const listPurchasesFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "purchases.read");
+    const storeId = scopeStore(tenant, data.storeId);
     // Mesmo teto silencioso do item 63/77: `limit 100` sem contagem nem
     // paginacao -- um pedido de compra a cada poucos dias ja passa de 100
     // dentro de um ano de loja aberta.
@@ -1034,7 +1042,7 @@ export const listPurchasesFn = createServerFn({ method: "POST" })
         limit $5 offset $6`,
       [
         tenant.companyId,
-        data.storeId ?? null,
+        storeId,
         data.status ?? null,
         termo ? `%${termo}%` : null,
         data.page.limit,
@@ -1074,7 +1082,7 @@ export const listPurchasesFn = createServerFn({ method: "POST" })
         where p.company_id = $1 and p.deleted_at is null
           and ($2::int is null or p.store_id = $2)
           and ($3::text is null or p.number::text ilike $3 or s.legal_name ilike $3)`,
-      [tenant.companyId, data.storeId ?? null, termo ? `%${termo}%` : null],
+      [tenant.companyId, storeId, termo ? `%${termo}%` : null],
     );
     const kpis = {
       purchaseCount: num(kpiRow?.purchase_count ?? 0),
@@ -1099,7 +1107,8 @@ export const getPurchaseFn = createServerFn({ method: "POST" })
        where p.id = ${data.id} and p.company_id = ${tenant.companyId}
     `;
     if (!purchase) throw new Error("Pedido não encontrado.");
-    const items = await sql<Row>`select * from purchase_items where purchase_id = ${data.id}`;
+    assertRecordStore(tenant, purchase.store_id as number);
+    const items = await sql<Row>`select * from purchase_items where purchase_id = ${data.id} order by id`;
     return dump({
       purchase: {
         id: num(purchase.id),
@@ -1125,6 +1134,8 @@ export const getPurchaseFn = createServerFn({ method: "POST" })
       },
       items: items.map((i) => ({
         id: num(i.id),
+        variantId: num(i.variant_id),
+        productId: num(i.product_id),
         description: String(i.description ?? ""),
         quantity: num(i.quantity),
         unitCost: num(i.unit_cost),
@@ -1247,6 +1258,7 @@ export const savePurchaseFn = createServerFn({ method: "POST" })
         `;
         if (!cur[0] || cur[0].status === "recebido")
           throw new Error("Pedido não pode ser alterado.");
+        assertRecordStore(tenant, cur[0].store_id as number);
         await sql`
           update purchases set supplier_id = ${data.supplierId ?? null}, status = ${data.status}, notes = ${data.notes ?? null},
             subtotal = ${subtotal}, discount = ${desconto}, freight = ${frete}, tax = ${imposto},
@@ -1330,6 +1342,7 @@ export const receivePurchaseFn = createServerFn({ method: "POST" })
          for update
       `;
       if (!p) throw new Error("Pedido não encontrado.");
+      assertRecordStore(tenant, p.store_id);
       if (p.status === "recebido") throw new Error("Pedido já recebido.");
       if (p.status === "cancelado") throw new Error("Pedido cancelado.");
       const items = await sql<{
@@ -1419,6 +1432,7 @@ export const undoReceivePurchaseFn = createServerFn({ method: "POST" })
          for update
       `;
       if (!p) throw new Error("Pedido não encontrado.");
+      assertRecordStore(tenant, p.store_id);
       if (p.status !== "recebido") throw new Error("Este pedido não está recebido.");
 
       const janela = checkUndoReceiveWindow(p.received_at);
@@ -1618,19 +1632,21 @@ export const applyNcmFn = createServerFn({ method: "POST" })
     const ids = [...new Set((data.productIds ?? []).map((v) => num(v)).filter((v) => v > 0))];
     if (!ids.length) throw new Error("Selecione ao menos um produto.");
 
-    const alterados = await sql<{ id: number }>`
-      update products set ncm = ${ncm}, updated_at = now()
-       where company_id = ${tenant.companyId} and deleted_at is null
-         and id = any(${ids}::int[])
-      returning id
-    `;
-    // Dado fiscal em lote: quem mudou, quando, para qual código e em
-    // quantos produtos. Um NCM errado não dá erro -- dá nota autorizada
-    // com imposto errado, e o log é o único caminho de volta.
-    await audit(sql, tenant, "set-ncm", "product", null, null, {
-      ncm,
-      produtos: alterados.length,
-      ids: alterados.map((r) => num(r.id)),
+    return sql.transaction(async (sql) => {
+      const alterados = await sql<{ id: number }>`
+        update products set ncm = ${ncm}, updated_at = now()
+         where company_id = ${tenant.companyId} and deleted_at is null
+           and id = any(${ids}::int[])
+        returning id
+      `;
+      // Dado fiscal em lote: quem mudou, quando, para qual código e em
+      // quantos produtos. Um NCM errado não dá erro -- dá nota autorizada
+      // com imposto errado, e o log é o único caminho de volta.
+      await audit(sql, tenant, "set-ncm", "product", null, null, {
+        ncm,
+        produtos: alterados.length,
+        ids: alterados.map((r) => num(r.id)),
+      });
+      return { ok: true, alterados: alterados.length };
     });
-    return { ok: true, alterados: alterados.length };
   });

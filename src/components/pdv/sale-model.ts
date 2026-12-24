@@ -15,7 +15,7 @@ import type { getSettingsFn } from "@/lib/server/session";
  * resto dos botoes primarios e mais consistente mesmo.
  */
 export const PDV_FINISH_CLASS =
-  "pdv-finish h-14 w-full justify-start gap-3 rounded-sm px-5 text-base font-semibold [&_svg]:size-5 [@media(max-height:760px)]:h-12";
+  "pdv-finish h-14 w-full justify-start gap-3 rounded-md px-5 text-base font-semibold [&_svg]:size-5 [@media(max-height:760px)]:h-12";
 
 export type Hit =Awaited<ReturnType<typeof searchPosFn>>[number];
 export type Line = Hit & {

@@ -136,11 +136,16 @@ export const listCustomersFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "customers.read");
-    // "Total comprado" e "ultima compra" somam a loja inteira. Sem sales.store
-    // (caixa, pdv) nao saem, nem como ordenacao (a ordem revelaria o ranking).
-    // O saldo em aberto fica: o PDV avisa "debito" na hora de vender a prazo.
+    // "Total comprado", "ultima compra" e saldo em aberto somam a loja inteira.
+    // Sem sales.store (caixa, pdv) nao saem -- nem como ordenacao ou filtro "com
+    // debito" (a ordem e o filtro revelariam o ranking e quem deve). O limite de
+    // credito continua barrando no checkout (commerce.ts), que nao depende disto.
     const veTotais = can(tenant.role, "sales.store");
-    const sortKey = !veTotais && data.order.sort === "total_bought" ? "name" : data.order.sort;
+    if (data.debit) assertCan(tenant.role, "sales.store");
+    const sortKey =
+      !veTotais && (data.order.sort === "total_bought" || data.order.sort === "open_balance")
+        ? "name"
+        : data.order.sort;
     return sql.transaction(async (sql) => {
       const params: unknown[] = [tenant.companyId];
       const raw = data.q?.trim() || "";
@@ -198,8 +203,8 @@ export const listCustomersFn = createServerFn({ method: "POST" })
       const kpis = {
         customerCount: num(kpiRow?.customer_count ?? 0),
         totalBought: veTotais ? num(kpiRow?.total_bought ?? 0) : null,
-        openBalance: num(kpiRow?.open_balance ?? 0),
-        debtorCount: num(kpiRow?.debtor_count ?? 0),
+        openBalance: veTotais ? num(kpiRow?.open_balance ?? 0) : null,
+        debtorCount: veTotais ? num(kpiRow?.debtor_count ?? 0) : null,
       };
       params.push(data.page.limit, data.page.offset);
       const limitAt = params.length - 1;
@@ -236,7 +241,7 @@ export const listCustomersFn = createServerFn({ method: "POST" })
         crm_stage: String(r.crm_stage ?? "novo"),
         total_bought: veTotais ? num(r.total_bought) : null,
         last_purchase: !veTotais || r.last_purchase == null ? null : String(r.last_purchase),
-        open_balance: num(r.open_balance),
+        open_balance: veTotais ? num(r.open_balance) : null,
         credit_limit: num(r.credit_limit),
         open_tasks: num(r.open_tasks),
         next_due: r.next_due == null ? null : String(r.next_due),
@@ -375,7 +380,7 @@ export const getCustomerFn = createServerFn({ method: "POST" })
         ? await sql<Row>`
       select si.description,
              sum(si.quantity - coalesce(ret.returned_qty,0)) as qty,
-             sum(si.total - coalesce(ret.returned_amount,0)) as total
+             sum(si.total * coalesce(s.total / nullif(s.subtotal, 0), 1) - coalesce(ret.returned_amount,0)) as total
       from sale_items si
       join sales s on s.id = si.sale_id
       left join lateral (

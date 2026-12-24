@@ -133,7 +133,7 @@ export function PaymentDialog(p: Props) {
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      className="shrink-0 rounded-sm"
+                      className="shrink-0 rounded-md"
                       aria-label={`Remover ${PAYMENT_LABELS[row.method]}`}
                       onClick={() => p.onPayments(p.payments.filter((_, i) => i !== idx))}
                     >
@@ -169,7 +169,7 @@ export function PaymentDialog(p: Props) {
                       extrato da adquirente. Parcelas so no credito. */}
                   {row.method === "credito" || row.method === "debito" ? (
                     <Field label="Bandeira">
-                      <Select className="rounded-sm" value={row.brand} onChange={(e) => set(idx, { brand: e.target.value })}>
+                      <Select className="rounded-md" value={row.brand} onChange={(e) => set(idx, { brand: e.target.value })}>
                         <option value="">Selecione…</option>
                         {CARD_BRANDS.map((b) => (
                           <option key={b}>{b}</option>
@@ -180,7 +180,7 @@ export function PaymentDialog(p: Props) {
                   {row.method === "credito" ? (
                     <Field label="Parcelas">
                       <Input
-                        className="rounded-sm tabular"
+                        className="rounded-md tabular"
                         type="number"
                         min={1}
                         max={MAX_INSTALLMENTS}
@@ -192,7 +192,7 @@ export function PaymentDialog(p: Props) {
                   {row.method === "credito" || row.method === "debito" ? (
                     <Field label="NSU / autorização" className={row.method === "debito" ? undefined : "col-span-2"}>
                       <Input
-                        className="rounded-sm"
+                        className="rounded-md"
                         value={row.nsu}
                         placeholder="Opcional"
                         onChange={(e) => set(idx, { nsu: e.target.value })}
@@ -205,7 +205,7 @@ export function PaymentDialog(p: Props) {
                   {row.method === "crediario" ? (
                     <Field label="Parcelas">
                       <Input
-                        className="rounded-sm tabular"
+                        className="rounded-md tabular"
                         type="number"
                         min={1}
                         max={MAX_CREDIARIO_INSTALLMENTS}
@@ -232,7 +232,7 @@ export function PaymentDialog(p: Props) {
               type="button"
               variant="outline"
               size="sm"
-              className="h-9 rounded-sm"
+              className="h-9 rounded-md"
               onClick={() =>
                 p.onPayments([
                   ...p.payments,
@@ -249,7 +249,7 @@ export function PaymentDialog(p: Props) {
           </div>
 
           <div className="mt-5 flex gap-2">
-            <Button type="button" variant="ghost" className="h-12 rounded-sm" onClick={() => p.onOpenChange(false)}>
+            <Button type="button" variant="ghost" className="h-12 rounded-md" onClick={() => p.onOpenChange(false)}>
               Voltar
               <Kbd>Esc</Kbd>
             </Button>
@@ -324,7 +324,7 @@ function MoneyField({
           R$
         </span>
         <Input
-          className="h-11 rounded-sm pl-9 text-base tabular"
+          className="h-11 rounded-md pl-9 text-base tabular"
           inputMode="decimal"
           value={value}
           autoFocus={autoFocus}

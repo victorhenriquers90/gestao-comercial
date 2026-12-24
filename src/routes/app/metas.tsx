@@ -4,6 +4,7 @@ import { Pencil, Target, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ConfirmBar, EmptyState, PageHeader, PageSkeleton, QueryError } from "@/components/shared";
+import { TargetMeter } from "@/components/target-meter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,8 +12,9 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Field, Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { pageTitle, TARGET_BONUS_KINDS, TARGET_BONUS_LABELS, type TargetBonusKind } from "@/lib/constants";
-import { formatBRL, formatPct } from "@/lib/format";
+import { formatBRL, formatDate, formatPct, formatQty } from "@/lib/format";
 import { can } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { deleteTargetFn, listTargetsFn, saveTargetFn } from "@/lib/server/finance";
 import { listSellersFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
@@ -48,7 +50,7 @@ function emptyForm() {
 }
 
 function bonusBadge(kind: TargetBonusKind, value: number): string | null {
-  if (kind === "extra_percent" && value > 0) return `+${value}% ao bater`;
+  if (kind === "extra_percent" && value > 0) return `+${formatQty(value)}% ao bater`;
   if (kind === "extra_fixed" && value > 0) return `${formatBRL(value)} no cruzamento`;
   return null;
 }
@@ -122,7 +124,7 @@ function MetasPage() {
       void qc.invalidateQueries({ queryKey: ["targets"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível salvar a meta.");
+      toast.error(mensagemDeErro(err, "Não foi possível salvar a meta."));
     } finally {
       setSalvando(false);
     }
@@ -138,7 +140,7 @@ function MetasPage() {
       void qc.invalidateQueries({ queryKey: ["targets"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível excluir a meta.");
+      toast.error(mensagemDeErro(err, "Não foi possível excluir a meta."));
     } finally {
       setConfirmandoExclusao(false);
     }
@@ -150,7 +152,7 @@ function MetasPage() {
     <div>
       <PageHeader
         title="Metas"
-        subtitle="Acompanhe o progresso e ligue um bônus de comissão quando o vendedor bater a meta."
+        description="Acompanhe o progresso e ligue um bônus de comissão quando o vendedor bater a meta."
         actions={podeGerenciarMetas ? <Button onClick={startCreate}>Nova meta</Button> : undefined}
       />
       {rows.length === 0 ? (
@@ -169,19 +171,20 @@ function MetasPage() {
               <Card key={t.id} className="p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-medium">{t.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {String(t.period_start).slice(0, 10)} → {String(t.period_end).slice(0, 10)}
+                    <p className="font-semibold">{t.name}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {formatDate(String(t.period_start).slice(0, 10))} a {formatDate(String(t.period_end).slice(0, 10))}
                       {t.store_name ? ` · ${t.store_name}` : ""}
                       {t.seller_name ? ` · ${t.seller_name}` : ""}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {hit ? <Badge variant="success">Meta batida</Badge> : null}
-                      {badge ? <Badge variant={hit ? "default" : "outline"}>{badge}</Badge> : null}
-                    </div>
+                    {badge ? (
+                      <Badge className="mt-2" variant={hit ? "default" : "outline"}>
+                        {badge}
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="tabular text-sm">{formatPct(t.progress)}</span>
+                    <span className="tabular text-xl font-semibold">{formatPct(t.progress)}</span>
                     {podeGerenciarMetas ? (
                       <>
                         <Button size="icon-sm" variant="ghost" onClick={() => startEdit(t)} aria-label="Editar meta">
@@ -199,12 +202,16 @@ function MetasPage() {
                     ) : null}
                   </div>
                 </div>
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, t.progress)}%` }} />
+                <div className="mt-4">
+                  <TargetMeter
+                    name={t.name}
+                    realized={t.realized}
+                    amount={t.amount}
+                    progress={t.progress}
+                    start={String(t.period_start).slice(0, 10)}
+                    end={String(t.period_end).slice(0, 10)}
+                  />
                 </div>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {formatBRL(t.realized)} de {formatBRL(t.amount)}
-                </p>
               </Card>
             );
           })}

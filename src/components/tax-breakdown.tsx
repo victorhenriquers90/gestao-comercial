@@ -14,9 +14,7 @@ export function TaxBreakdown({
   return (
     <Card className={cn("p-4", compact && "p-3")}>
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          {TAX_REGIME_LABELS[tax.regime]}
-        </p>
+        <p className="ed-label">{TAX_REGIME_LABELS[tax.regime]}</p>
         <p className="text-xs text-muted-foreground">Bruto {formatBRL(tax.gross)}</p>
       </div>
       <div className="mt-3 space-y-1.5 text-sm">
@@ -37,7 +35,7 @@ export function TaxBreakdown({
         )}
         <div className="flex items-baseline justify-between border-t border-border pt-2">
           <span className="font-medium">Líquido a pagar</span>
-          <span className="font-display text-lg font-medium tabular text-success">{formatBRL(tax.net)}</span>
+          <span className="tabular text-lg font-semibold text-success">{formatBRL(tax.net)}</span>
         </div>
         {tax.employerCost > tax.gross + 0.009 ? (
           <p className="pt-1 text-xs text-muted-foreground">

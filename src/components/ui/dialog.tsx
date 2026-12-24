@@ -24,14 +24,11 @@ export function DialogContent({
           // diálogo não encontra NENHUM ancestral com container query --
           // o Dialog é Portal do Radix pro document.body, fora de
           // `.content-pane` (que só cobre a página por trás dele).
-          // max-h-[85vh] + overflow-y-auto por padrao: antes cada tela
-          // decidia uma altura diferente (90vh/88vh/85vh) ou nenhuma, e
-          // "nenhuma" deixava o dialogo vazar pra fora da tela em telas
-          // baixas quando o conteudo era grande (recibo + bloco de NFC-e +
-          // comissao, por exemplo). Uma tela que já passa seu proprio
-          // max-h/overflow via className continua vencendo (cn funde por
-          // ultimo), isto so cobre quem nao decidia nada.
-          "fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-pop outline-none [container-type:inline-size] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95",
+          // Uma altura so para todos: a tela inteira menos 1rem de cada lado.
+          // Cada tela decidia a sua (85/88/90vh), e num notebook de 768px
+          // "Nova meta" rolava por 11px com espaco sobrando em volta.
+          // scroll-pb: o campo focado pelo Tab nao para embaixo do rodape fixo.
+          "fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-1.5rem)] scroll-pb-24 max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-pop outline-none [container-type:inline-size] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95",
           className,
         )}
         {...props}
@@ -78,6 +75,21 @@ export function DialogDescription({
   );
 }
 
+/**
+ * Rodape preso na borda de baixo do dialogo: em cadastro longo o "Salvar" so
+ * aparecia depois de rolar tudo. O degrade acima dele cai no espaco vazio (e
+ * nao se ve) quando o dialogo cabe inteiro; com conteudo por baixo, esmaece.
+ * -bottom-6, e nao 0: `sticky` conta a partir do padding do dialogo.
+ */
 export function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("mt-6 flex flex-wrap justify-end gap-2", className)} {...props} />;
+  return (
+    <div
+      className={cn(
+        "sticky -bottom-6 z-10 -mx-6 mt-6 -mb-6 flex flex-wrap justify-end gap-2 bg-card px-6 pt-1 pb-6",
+        "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-card before:to-transparent",
+        className,
+      )}
+      {...props}
+    />
+  );
 }

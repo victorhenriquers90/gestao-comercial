@@ -21,6 +21,7 @@
  * lista parecer uma fila de tarefas do lojista quando metade dela nao esta
  * no sistema -- e ele ficaria preenchendo campo achando que ia emitir no fim.
  */
+import { plural } from "./format.ts";
 import { crtForRegime, type TaxRegime } from "./nfce.ts";
 
 export type BlockerScope = "sistema" | "fora";
@@ -105,7 +106,7 @@ export function nfceBlockers(input: ReadinessInput): Blocker[] {
     const todos = input.produtosSemNcm === input.produtosTotal;
     out.push({
       id: "ncm",
-      label: `${input.produtosSemNcm} produto(s) sem NCM`,
+      label: `${plural(input.produtosSemNcm, "produto", "produtos")} sem NCM`,
       detail:
         (todos
           ? "Nenhum produto tem classificação fiscal cadastrada. "

@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { KpiCard } from "@/components/shared";
+import { KpiCard, PanelSkeleton } from "@/components/shared";
 import {
   ACCOUNT_STATUS_LABELS,
   CRM_STAGE_LABELS,
@@ -15,8 +15,8 @@ import {
   SALE_STATUS_LABELS,
 } from "@/lib/constants";
 import { maskCnpj, maskCpf } from "@/lib/document";
-import { runAction } from "@/lib/run-action";
-import { formatBRL, formatDate, formatDateTime, formatDoc, formatQty } from "@/lib/format";
+import { mensagemDeErro, runAction } from "@/lib/run-action";
+import { formatBRL, formatDate, formatDateTime, formatDoc, formatQty, formatPhone } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import {
   addCustomerNoteFn,
@@ -122,17 +122,22 @@ export function CustomerPanel({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{c?.name ?? "Cliente"}</DialogTitle>
         </DialogHeader>
         {!detail.data || !c ? (
-          <p className="text-sm text-muted-foreground">Carregando…</p>
+          <PanelSkeleton rows={9} />
         ) : (
-          <div className="space-y-4">
+          <div className="kpi-scope space-y-4">
             <p className="text-sm text-muted-foreground">
-              {formatDoc(c.document)} · {c.phone ?? "sem telefone"}
-              {c.city ? ` · ${c.city}${c.state ? "/" + c.state : ""}` : ""}
+              {[
+                c.document ? formatDoc(c.document) : "Sem documento",
+                c.phone ? formatPhone(c.phone) : "sem telefone",
+                c.city ? `${c.city}${c.state ? "/" + c.state : ""}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
             {podeVerVendas || podeVerFinanceiro ? (
               <div className="kpi-grid">
@@ -140,7 +145,7 @@ export function CustomerPanel({
                   <>
                     <KpiCard label="Total comprado" value={formatBRL(detail.data.stats.total)} />
                     <KpiCard label="Compras" value={String(detail.data.stats.count)} />
-                    <KpiCard label="Ticket" value={formatBRL(detail.data.stats.avg)} />
+                    <KpiCard label="Ticket médio" value={formatBRL(detail.data.stats.avg)} />
                   </>
                 ) : null}
                 {podeVerFinanceiro ? (
@@ -165,7 +170,7 @@ export function CustomerPanel({
                     await moveCrmFn({ data: { customerId: c.id, stage: e.target.value } });
                     await refresh();
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Falha");
+                    toast.error(mensagemDeErro(err));
                   }
                 }}
               >
@@ -283,7 +288,7 @@ export function CustomerPanel({
                       toast.success("Cliente atualizado.");
                       await refresh();
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Falha");
+                      toast.error(mensagemDeErro(err));
                     }
                   }}
                 >
@@ -324,7 +329,7 @@ export function CustomerPanel({
                             toast.success("Tarefa criada.");
                             await refresh();
                           } catch (err) {
-                            toast.error(err instanceof Error ? err.message : "Falha");
+                            toast.error(mensagemDeErro(err));
                           }
                         }}
                       >
@@ -413,12 +418,12 @@ export function CustomerPanel({
                   ) : (
                     <ul className="divide-y divide-border text-sm">
                       {detail.data.sales.map((s) => (
-                        <li key={s.id} className="flex justify-between py-2">
+                        <li key={s.id} className="flex justify-between gap-3 py-2">
                           <span>
                             nº {s.number} · {formatDateTime(s.soldAt)}
                           </span>
-                          <span className="tabular">
-                            {formatBRL(s.total)}{" "}
+                          <span className="tabular flex shrink-0 items-center gap-3">
+                            {formatBRL(s.total)}
                             <Badge variant={statusBadgeVariant(s.status)}>
                               {SALE_STATUS_LABELS[s.status] ?? s.status}
                             </Badge>

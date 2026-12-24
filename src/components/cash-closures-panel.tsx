@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
-import { EmptyState } from "@/components/shared";
+import { EmptyState, PanelSkeleton } from "@/components/shared";
 import { CASH_DENOMINATIONS, DIFFERENCE_LABELS } from "@/lib/cash-count";
 import { formatBRL, formatDateTime } from "@/lib/format";
 import { runAction } from "@/lib/run-action";
@@ -29,7 +29,7 @@ export function CashClosuresPanel({ storeId }: { storeId: number | null }) {
     queryFn: () => listCashClosuresFn({ data: { storeId: storeId ?? undefined } }),
   });
 
-  if (dados.isPending) return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  if (dados.isPending) return <PanelSkeleton rows={3} />;
   if (!dados.data?.length) {
     return (
       <EmptyState

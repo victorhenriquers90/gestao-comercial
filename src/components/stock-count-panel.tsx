@@ -4,8 +4,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
-import { DataTable, EmptyState, KpiCard, Td, Th } from "@/components/shared";
-import { formatBRL, formatDateTime, formatQty } from "@/lib/format";
+import { DataTable, EmptyState, KpiCard, Td, TdActions, Th, ThActions } from "@/components/shared";
+import { formatBRL, formatDateTime, formatQty, plural } from "@/lib/format";
 import { parseMoneyInput } from "@/lib/money-input";
 import { runAction } from "@/lib/run-action";
 import {
@@ -287,7 +287,7 @@ export function StockCountPanel({ storeId }: { storeId: number | null }) {
               <Th className="col-num">Contado</Th>
               <Th className="col-num">Diferença</Th>
               <Th>Contado em</Th>
-              <Th></Th>
+              <ThActions />
             </tr>
           }
         >
@@ -310,7 +310,7 @@ export function StockCountPanel({ storeId }: { storeId: number | null }) {
                   )}
                 </Td>
                 <Td className="text-muted-foreground">{formatDateTime(i.quando)}</Td>
-                <Td>
+                <TdActions>
                   {emContagem ? (
                     <Button
                       size="sm"
@@ -337,7 +337,7 @@ export function StockCountPanel({ storeId }: { storeId: number | null }) {
                       Remover
                     </Button>
                   ) : null}
-                </Td>
+                </TdActions>
               </tr>
             );
           })}
@@ -361,8 +361,8 @@ export function StockCountPanel({ storeId }: { storeId: number | null }) {
                   <span className="font-medium">#{String(c.id)}</span>{" "}
                   <span className="text-muted-foreground">{String(c.store_name)}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {formatDateTime(String(c.created_at))} · {num(c.items)} peça(s) ·{" "}
-                    {num(c.divergentes)} divergência(s)
+                    {formatDateTime(String(c.created_at))} · {plural(num(c.items), "peça", "peças")} ·{" "}
+                    {plural(num(c.divergentes), "divergência", "divergências")}
                   </span>
                 </span>
                 <Badge

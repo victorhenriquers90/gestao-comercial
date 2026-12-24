@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { KpiCard } from "@/components/shared";
+import { KpiCard, PanelSkeleton } from "@/components/shared";
 import { ACCOUNT_STATUS_LABELS, PURCHASE_STATUS_LABELS } from "@/lib/constants";
 import { maskCnpj } from "@/lib/document";
-import { formatBRL, formatDate, formatDateTime, formatDoc } from "@/lib/format";
+import { formatBRL, formatDate, formatDateTime, formatDoc, formatPhone } from "@/lib/format";
 import { can } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { getSupplierFn, saveSupplierFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
 
@@ -90,21 +91,21 @@ export function SupplierPanel({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{s?.tradeName || s?.legalName || "Fornecedor"}</DialogTitle>
         </DialogHeader>
         {!detail.data || !s ? (
-          <p className="text-sm text-muted-foreground">Carregando…</p>
+          <PanelSkeleton rows={9} />
         ) : (
-          <div className="space-y-4">
+          <div className="kpi-scope space-y-4">
             <p className="text-sm text-muted-foreground">
               {s.legalName}
               {s.document ? ` · ${formatDoc(s.document)}` : ""}
-              {s.phone ? ` · ${s.phone}` : ""}
+              {s.phone ? ` · ${formatPhone(s.phone)}` : ""}
               {s.city ? ` · ${s.city}${s.state ? "/" + s.state : ""}` : ""}
             </p>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            <div className="kpi-grid">
               <KpiCard label="Comprado" value={formatBRL(detail.data.stats.total)} />
               <KpiCard label="Pedidos" value={String(detail.data.stats.count)} />
               <KpiCard
@@ -217,7 +218,7 @@ export function SupplierPanel({
                       toast.success("Fornecedor atualizado.");
                       await refresh();
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Falha");
+                      toast.error(mensagemDeErro(err));
                     }
                   }}
                 >
@@ -231,12 +232,12 @@ export function SupplierPanel({
                 ) : (
                   <ul className="divide-y divide-border text-sm">
                     {detail.data.purchases.map((p) => (
-                      <li key={p.id} className="flex justify-between py-2">
+                      <li key={p.id} className="flex justify-between gap-3 py-2">
                         <span>
                           nº {p.number} · {formatDateTime(p.createdAt)}
                         </span>
-                        <span className="tabular">
-                          {formatBRL(p.total)}{" "}
+                        <span className="tabular flex shrink-0 items-center gap-3">
+                          {formatBRL(p.total)}
                           <Badge variant={statusBadgeVariant(p.status)}>
                             {PURCHASE_STATUS_LABELS[p.status] ?? p.status}
                           </Badge>

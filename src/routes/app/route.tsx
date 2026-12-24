@@ -1,11 +1,13 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/app-shell";
+import { KpiSkeleton } from "@/components/shared";
 import { Skeleton } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { signOut } from "@/lib/auth/client";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { falhaDeRede, mensagemDeErro } from "@/lib/run-action";
 import { getTenantFn } from "@/lib/server/session";
 
 export const Route = createFileRoute("/app")({
@@ -23,7 +25,7 @@ function AppLayout() {
   if (isPending || (user && tenant.isPending)) {
     return (
       <div className="flex min-h-screen bg-background">
-        <div className="hidden w-64 bg-sidebar p-4 md:block">
+        <div className="app-sidebar hidden shrink-0 overflow-hidden bg-sidebar p-3 md:block">
           <Skeleton className="h-8 w-36 bg-sidebar-accent" />
           <div className="mt-6 space-y-2">
             {Array.from({ length: 10 }).map((_, i) => (
@@ -31,20 +33,9 @@ function AppLayout() {
             ))}
           </div>
         </div>
-        <div className="flex-1 p-8">
-          <Skeleton className="h-10 w-64" />
-          {/* Mesma forma do kpi-card de verdade -- ver shared.tsx PageSkeleton. */}
-          <div className="mt-6 kpi-grid">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div
-                key={i}
-                className="kpi-card min-w-0 rounded-xl border border-border bg-card shadow-soft"
-              >
-                <Skeleton className="h-3 w-16" />
-                <Skeleton className="mt-2.5 h-7 w-24" />
-              </div>
-            ))}
-          </div>
+        <div className="page-pad flex-1">
+          <Skeleton className="h-8 w-48" />
+          <KpiSkeleton className="mt-10" />
         </div>
       </div>
     );
@@ -57,11 +48,19 @@ function AppLayout() {
       <div className="grid min-h-screen place-items-center p-6 text-center">
         <div className="max-w-sm space-y-4">
           <p className="text-sm text-destructive">
-            {tenant.error instanceof Error ? tenant.error.message : "Não foi possível carregar a empresa."}
+            {mensagemDeErro(tenant.error, "Não foi possível carregar a empresa.")}
           </p>
-          <Button variant="outline" onClick={() => void signOut()}>
-            Sair
-          </Button>
+          <div className="flex justify-center gap-2">
+            <Button variant="outline" onClick={() => void signOut()}>
+              Sair
+            </Button>
+            {/* Internet da loja caiu: sair da conta so piorava, porque entrar de novo tambem precisa dela. */}
+            {falhaDeRede(tenant.error) ? (
+              <Button disabled={tenant.isFetching} onClick={() => void tenant.refetch()}>
+                {tenant.isFetching ? "Tentando…" : "Tentar de novo"}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     );

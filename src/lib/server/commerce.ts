@@ -23,6 +23,8 @@ import { parsePaging, parseSort } from "@/lib/paging";
 import { bestPromo, effectivePrice, parsePromoInput, type Promo } from "@/lib/promo";
 import { cancelWindow, pendenciaForReturn, pendenciaText } from "@/lib/nfce-cancel";
 import { marcarPendenciaFiscal, nfceAutomatica } from "./nfce";
+import { netItemTotals, returnAmount } from "@/lib/return-value";
+import { formatBRL } from "@/lib/format";
 import { num } from "@/lib/utils";
 import { ftsPrefix, prefixLike } from "@/lib/search";
 import { parseBrDocument } from "@/lib/document";
@@ -35,7 +37,17 @@ import {
   taxForSeller,
   taxInsert,
 } from "./commission";
-import { assertOwned, assertStore, audit, auditUpdate, nextNumber, requireTenant } from "./context";
+import {
+  assertOwned,
+  assertRecordStore,
+  assertStore,
+  audit,
+  auditUpdate,
+  boundStoreId,
+  nextNumber,
+  requireTenant,
+  scopeStore,
+} from "./context";
 import { applyStockChange } from "./stock";
 import { RETURN_BY_SALE } from "./insight";
 import { ymdLocal } from "@/lib/local-date";
@@ -103,18 +115,24 @@ export const saveCardRatesFn = createServerFn({ method: "POST" })
     // Valida TUDO antes de apagar qualquer coisa: uma linha ruim no meio nao
     // pode deixar a loja sem as taxas que ja tinha.
     const validas = data.rates.map(parseCardRate);
-    await sql`delete from card_rates where company_id = ${tenant.companyId}`;
-    for (const r of validas) {
-      await sql`
-        insert into card_rates (
-          company_id, method, brand, min_installments, max_installments, fee_pct, settlement_days
-        ) values (
-          ${tenant.companyId}, ${r.method}, ${r.brand}, ${r.minInstallments}, ${r.maxInstallments},
-          ${r.feePct}, ${r.settlementDays}
-        )
-      `;
-    }
-    await audit(sql, tenant, "card_rates.save", "settings", null, null, { total: validas.length });
+    // Transacao: uma falha entre o delete e os inserts deixava a loja sem taxa
+    // nenhuma, e a venda no cartao passava a entrar pelo valor cheio.
+    await sql.transaction(async (sql) => {
+      await sql`delete from card_rates where company_id = ${tenant.companyId}`;
+      for (const r of validas) {
+        await sql`
+          insert into card_rates (
+            company_id, method, brand, min_installments, max_installments, fee_pct, settlement_days
+          ) values (
+            ${tenant.companyId}, ${r.method}, ${r.brand}, ${r.minInstallments}, ${r.maxInstallments},
+            ${r.feePct}, ${r.settlementDays}
+          )
+        `;
+      }
+      await audit(sql, tenant, "card_rates.save", "settings", null, null, {
+        total: validas.length,
+      });
+    });
     return { ok: true, total: validas.length };
   });
 
@@ -429,7 +447,8 @@ export const checkoutFn = createServerFn({ method: "POST" })
          join products p on p.id = v.product_id
          left join categories c on c.id = p.category_id
          left join inventories i on i.variant_id = v.id and i.store_id = $2
-        where v.company_id = $1 and v.id in (${ids.map((_, i) => `$${i + 3}`).join(",")})`,
+        where v.company_id = $1 and v.deleted_at is null and p.deleted_at is null
+          and v.id in (${ids.map((_, i) => `$${i + 3}`).join(",")})`,
       [tenant.companyId, data.storeId, ...ids],
     );
     const byVar = new Map(catalog.map((c) => [c.variant_id, c]));
@@ -464,7 +483,9 @@ export const checkoutFn = createServerFn({ method: "POST" })
 
     for (const item of data.items) {
       const cat = byVar.get(item.variantId);
-      if (!cat) throw new Error("Produto inválido no carrinho.");
+      if (!cat) {
+        throw new Error("Um item do carrinho não está mais no cadastro. Remova-o e inclua de novo.");
+      }
       // isFinite junto: NaN <= 0 e FALSE, entao NaN passava por esta guarda.
       if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
         throw new Error("Quantidade inválida.");
@@ -531,6 +552,7 @@ export const checkoutFn = createServerFn({ method: "POST" })
     }
 
     const headerDisc = num(data.discount);
+    if (headerDisc < 0) throw new Error("Desconto inválido.");
     const total = Number((subtotal - headerDisc).toFixed(2));
     if (total < 0) throw new Error("Total inválido.");
 
@@ -588,6 +610,15 @@ export const checkoutFn = createServerFn({ method: "POST" })
       : [];
     const paySum = pagamentos.reduce((a, p) => a + p.amount, 0);
     if (paySum + 0.05 < total) throw new Error("Pagamento insuficiente.");
+    // `amount` e quanto da venda foi quitado, nao a nota que o cliente deu (essa
+    // e `received`, e dela sai o troco). Aceitar a mais gravava R$ 100 em especie
+    // numa venda de R$ 50: o fechamento passava a cobrar R$ 50 que nunca ficaram
+    // na gaveta, e o fluxo de caixa contava uma entrada que nao existiu.
+    if (paySum > total + 0.05) {
+      throw new Error(
+        `Pagamento passa do total em ${formatBRL(paySum - total)}. Se o cliente deu uma nota maior, informe em "Valor recebido".`,
+      );
+    }
 
     /*
       TUDO daqui pra baixo numa transacao so: venda, itens, baixa de estoque,
@@ -607,6 +638,18 @@ export const checkoutFn = createServerFn({ method: "POST" })
     */
     try {
       const gravado = await sql.transaction(async (sql) => {
+        // Reconfere o caixa AQUI, travado. O fechamento toma `for update` nesta
+        // linha: sem a trava, ele somava o esperado e fechava enquanto a venda
+        // ainda gravava, e o dinheiro caia num caixa ja conferido. `for share`
+        // nao faz uma venda esperar a outra, so o fechamento.
+        const [aindaAberto] = await sql<{ id: number }>`
+          select id from cash_registers
+           where id = ${regOpen.id} and company_id = ${tenant.companyId} and status = 'open'
+           for share
+        `;
+        if (!aindaAberto) {
+          throw new Error("O caixa desta loja acabou de ser fechado. Abra o caixa para finalizar.");
+        }
         /*
           Limite de credito do cliente, conferido AQUI DENTRO (nao antes da
           transacao abrir) e com `for update` na linha do cliente -- de
@@ -655,7 +698,14 @@ export const checkoutFn = createServerFn({ method: "POST" })
             emAberto: num(aberto?.v),
             novo: totalCrediario,
           });
-          if (!check.ok) throw new Error(check.motivo);
+          if (!check.ok) {
+            // Quem nao tem sales.store (caixa, PDV) nao ve quanto o cliente deve.
+            throw new Error(
+              can(tenant.role, "sales.store")
+                ? check.motivo
+                : "Cliente sem limite de crédito para esta venda. Chame o gerente.",
+            );
+          }
         }
         const number = await nextNumber(sql, tenant.companyId, "sale");
         // print_header/print_footer/receipt_message gravados na própria
@@ -1009,6 +1059,7 @@ export const listSalesFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "sales.read");
+    const storeId = scopeStore(tenant, data.storeId);
     // `s.cost_total` (selecionado abaixo) nunca aparece na tela de Vendas
     // hoje, mas o payload vai pro cliente do mesmo jeito -- mascarado logo
     // abaixo, mesmo corte do item 198 (Produtos) e de getSaleFn.
@@ -1056,7 +1107,7 @@ export const listSalesFn = createServerFn({ method: "POST" })
         limit $10 offset $11`,
       [
         tenant.companyId,
-        data.storeId ?? null,
+        storeId,
         data.sellerId ?? null,
         data.from ?? null,
         data.to ?? null,
@@ -1105,7 +1156,7 @@ export const listSalesFn = createServerFn({ method: "POST" })
           and ($9::text is null or s.user_id = $9)`,
       [
         tenant.companyId,
-        data.storeId ?? null,
+        storeId,
         data.sellerId ?? null,
         data.from ?? null,
         data.to ?? null,
@@ -1148,6 +1199,7 @@ export const getSaleFn = createServerFn({ method: "POST" })
     if (!can(tenant.role, "sales.store") && sale.user_id !== tenant.userId) {
       throw new Error("Venda não encontrada.");
     }
+    assertRecordStore(tenant, sale.store_id as number);
     // Mesmo corte de listSellersFn/retentionGuideFn/listCommissionsFn: quem
     // so tem sales.read (vendedor, financeiro) pode abrir QUALQUER
     // venda da empresa, nao so a propria -- e o detalhamento de IRRF/ISS/
@@ -1164,17 +1216,30 @@ export const getSaleFn = createServerFn({ method: "POST" })
     // precisava mascarar.
     const canSeeCost = can(tenant.role, "purchases.read");
     if (!canSeeCost) sale.cost_total = 0;
-    const items = await sql<Row>`select * from sale_items where sale_id = ${data.id}`;
+    const items = await sql<Row>`select * from sale_items where sale_id = ${data.id} order by id`;
     const payments = await sql<Row>`select * from payments where sale_id = ${data.id}`;
-    const returned = await sql<{ sale_item_id: number; qty: string | number }>`
-      select ri.sale_item_id, coalesce(sum(ri.quantity),0) as qty
+    const returned = await sql<{
+      sale_item_id: number;
+      qty: string | number;
+      amount: string | number;
+    }>`
+      select ri.sale_item_id, coalesce(sum(ri.quantity),0) as qty,
+             coalesce(sum(ri.amount),0) as amount
         from return_items ri
         join returns r on r.id = ri.return_id
        where r.sale_id = ${data.id}
        group by ri.sale_item_id
     `;
     const retMap: Record<number, number> = {};
-    for (const r of returned) retMap[num(r.sale_item_id)] = num(r.qty);
+    const retAmount: Record<number, number> = {};
+    for (const r of returned) {
+      retMap[num(r.sale_item_id)] = num(r.qty);
+      retAmount[num(r.sale_item_id)] = num(r.amount);
+    }
+    const liquido = netItemTotals(
+      items.map((i) => ({ id: num(i.id), total: num(i.total) })),
+      num(sale.discount),
+    );
     const [comm] = await sql.query<Row>(
       `select c.amount, c.percent, c.status, c.note, c.breakdown, cr.name as rule_name,
               c.net_amount, c.tax_inss, c.tax_irrf, c.tax_iss, c.tax_other, c.tax_breakdown
@@ -1196,6 +1261,9 @@ export const getSaleFn = createServerFn({ method: "POST" })
         discount: num(i.discount),
         total: num(i.total),
         remaining_qty: num(i.quantity) - (retMap[num(i.id)] ?? 0),
+        // Pra tela de Devolucoes mostrar o MESMO valor que o servidor vai gravar.
+        net_total: liquido.get(num(i.id)) ?? num(i.total),
+        returned_amount: retAmount[num(i.id)] ?? 0,
       })),
       payments,
       commission: comm
@@ -1258,6 +1326,7 @@ export const cancelSaleFn = createServerFn({ method: "POST" })
          for update
       `;
       if (!sale) throw new Error("Venda não encontrada.");
+      assertRecordStore(tenant, sale.store_id);
       if (sale.status === "cancelada") throw new Error("Venda já cancelada.");
       // So a tela ja barrava isto (botao so aparece com status 'finalizada'),
       // e validacao de tela nao vale pra quem chama o servidor direto -- mesmo
@@ -1306,6 +1375,7 @@ export const cancelSaleFn = createServerFn({ method: "POST" })
         select id from cash_registers
          where store_id = ${sale.store_id} and company_id = ${tenant.companyId} and status = 'open'
          limit 1
+         for share
       `;
       if (reg) {
         /*
@@ -1322,8 +1392,8 @@ export const cancelSaleFn = createServerFn({ method: "POST" })
         `;
       }
       await tx`
-        insert into notifications (company_id, kind, title, body, href)
-        values (${tenant.companyId}, 'venda', ${"Venda nº " + sale.number + " cancelada"}, ${data.reason}, ${"/app/vendas?id=" + sale.id})
+        insert into notifications (company_id, store_id, kind, title, body, href)
+        values (${tenant.companyId}, ${sale.store_id}, 'venda', ${"Venda nº " + sale.number + " cancelada"}, ${data.reason}, ${"/app/vendas?id=" + sale.id})
       `;
 
       /*
@@ -1407,12 +1477,19 @@ export const createReturnFn = createServerFn({ method: "POST" })
       O lock tambem serializa com o cancelamento, que trava a mesma linha.
     */
     const ret = await sql.transaction(async (sql) => {
-      const [sale] = await sql<{ id: number; store_id: number; status: string; number: number }>`
-        select id, store_id, status, number from sales
+      const [sale] = await sql<{
+        id: number;
+        store_id: number;
+        status: string;
+        number: number;
+        discount: string | number;
+      }>`
+        select id, store_id, status, number, discount from sales
          where id = ${data.saleId} and company_id = ${tenant.companyId}
          for update
       `;
       if (!sale) throw new Error("Venda não encontrada.");
+      assertRecordStore(tenant, sale.store_id);
       if (sale.status === "cancelada") throw new Error("Venda cancelada não aceita devolução.");
       const original = await sql<{
         id: number;
@@ -1420,17 +1497,31 @@ export const createReturnFn = createServerFn({ method: "POST" })
         quantity: string | number;
         total: string | number;
       }>`
-        select id, variant_id, quantity, total from sale_items where sale_id = ${sale.id}
+        select id, variant_id, quantity, total from sale_items where sale_id = ${sale.id} order by id
       `;
-      const already = await sql<{ sale_item_id: number; qty: string | number }>`
-        select ri.sale_item_id, coalesce(sum(ri.quantity),0) as qty
+      const already = await sql<{
+        sale_item_id: number;
+        qty: string | number;
+        amount: string | number;
+      }>`
+        select ri.sale_item_id, coalesce(sum(ri.quantity),0) as qty,
+               coalesce(sum(ri.amount),0) as amount
           from return_items ri
           join returns r on r.id = ri.return_id
          where r.sale_id = ${sale.id}
          group by ri.sale_item_id
       `;
       const used: Record<number, number> = {};
-      for (const r of already) used[num(r.sale_item_id)] = num(r.qty);
+      const jaDevolvido: Record<number, number> = {};
+      for (const r of already) {
+        used[num(r.sale_item_id)] = num(r.qty);
+        jaDevolvido[num(r.sale_item_id)] = num(r.amount);
+      }
+      // O que o cliente PAGOU por item, com o desconto do fechamento repartido.
+      const liquido = netItemTotals(
+        original.map((o) => ({ id: o.id, total: num(o.total) })),
+        num(sale.discount),
+      );
       // O valor devolvido e calculado AQUI, a partir do que a venda cobrou --
       // nao e aceito do cliente. A quantidade ja era conferida (item pertence a
       // venda, respeita o saldo devolvivel), mas `amount` entrava cru: dava para
@@ -1456,8 +1547,16 @@ export const createReturnFn = createServerFn({ method: "POST" })
         if (pedido[item.saleItemId]! > left + 0.001) {
           throw new Error(`Quantidade acima do disponível para devolução (${left}).`);
         }
-        const unitario = qtdOriginal > 0 ? num(orig.total) / qtdOriginal : 0;
-        valorPorItem.set(item.saleItemId, Number((unitario * pedido[item.saleItemId]!).toFixed(2)));
+        valorPorItem.set(
+          item.saleItemId,
+          returnAmount({
+            net: liquido.get(item.saleItemId) ?? 0,
+            soldQty: qtdOriginal,
+            returnedQty: used[item.saleItemId] ?? 0,
+            returnedAmount: jaDevolvido[item.saleItemId] ?? 0,
+            quantity: pedido[item.saleItemId]!,
+          }),
+        );
         varianteDoItem.set(item.saleItemId, num(orig.variant_id));
       }
       const total = Number([...valorPorItem.values()].reduce((a, v) => a + v, 0).toFixed(2));
@@ -1505,16 +1604,22 @@ export const createReturnFn = createServerFn({ method: "POST" })
            where sale_id = ${sale.id} and company_id = ${tenant.companyId} and status = 'pendente'
         `;
       } else {
-        const origValue = original.reduce((a, o) => a + num(o.total), 0);
-        const remainingValue = original.reduce((a, o) => {
-          const qty = num(o.quantity);
-          if (qty <= 0) return a;
-          const unit = num(o.total) / qty;
-          const back =
-            (used[o.id] ?? 0) +
-            data.items.filter((i) => i.saleItemId === o.id).reduce((s, i) => s + i.quantity, 0);
-          return a + Math.max(0, qty - back) * unit;
-        }, 0);
+        /*
+          Proporcao sobre o que restava ANTES desta devolucao, nao sobre a
+          venda original: `pending.amount` ja vem reduzido pelas devolucoes
+          anteriores. Com a venda original no denominador, a segunda parcial
+          reduzia de novo o que a primeira tinha reduzido -- 4 pecas com
+          R$ 20 de comissao, 2 devolvidas uma a uma, sobravam R$ 7,50 em vez
+          de R$ 10.
+        */
+        const valorCom = (devolvidas: (id: number) => number) =>
+          original.reduce((a, o) => {
+            const qty = num(o.quantity);
+            if (qty <= 0) return a;
+            return a + Math.max(0, qty - devolvidas(o.id)) * (num(o.total) / qty);
+          }, 0);
+        const valorAntes = valorCom((id) => used[id] ?? 0);
+        const valorDepois = valorCom((id) => (used[id] ?? 0) + (pedido[id] ?? 0));
         const [pending] = await sql<{
           id: number;
           amount: string | number;
@@ -1525,8 +1630,8 @@ export const createReturnFn = createServerFn({ method: "POST" })
            where sale_id = ${sale.id} and company_id = ${tenant.companyId} and status = 'pendente'
            limit 1
         `;
-        if (pending && origValue > 0) {
-          const ratio = remainingValue / origValue;
+        if (pending && valorAntes > 0) {
+          const ratio = valorDepois / valorAntes;
           const next = Number((num(pending.amount) * ratio).toFixed(2));
           if (next <= 0.009) {
             await sql`update commissions set status = 'cancelado' where id = ${pending.id}`;
@@ -1648,6 +1753,7 @@ export const createReturnFn = createServerFn({ method: "POST" })
           select id from cash_registers
            where store_id = ${sale.store_id} and company_id = ${tenant.companyId} and status = 'open'
            limit 1
+           for share
         `;
         if (reg) {
           await sql`
@@ -1658,9 +1764,9 @@ export const createReturnFn = createServerFn({ method: "POST" })
       }
 
       await sql`
-        insert into notifications (company_id, kind, title, body, href)
+        insert into notifications (company_id, store_id, kind, title, body, href)
         values (
-          ${tenant.companyId}, 'venda',
+          ${tenant.companyId}, ${sale.store_id}, 'venda',
           ${"Devolução na venda nº " + sale.number},
           ${data.reason},
           ${"/app/devolucoes"}
@@ -1729,9 +1835,16 @@ export const listReturnsFn = createServerFn({ method: "POST" })
          join sales s on s.id = r.sale_id
         where r.company_id = $1
           and ($2::text is null or s.number::text ilike $2 or r.reason ilike $2)
+          and ($5::int is null or r.store_id = $5)
         order by ${RETURN_SORT_COLUMNS[data.order.sort]} ${data.order.dir}, r.id ${data.order.dir}
         limit $3 offset $4`,
-      [tenant.companyId, termo ? `%${termo}%` : null, data.page.limit, data.page.offset],
+      [
+        tenant.companyId,
+        termo ? `%${termo}%` : null,
+        data.page.limit,
+        data.page.offset,
+        boundStoreId(tenant),
+      ],
     );
     const total = rows.length ? num(rows[0]!.row_count) : 0;
     const items = rows.map((r) => {
@@ -1749,8 +1862,9 @@ export const listReturnsFn = createServerFn({ method: "POST" })
          from returns r
          join sales s on s.id = r.sale_id
         where r.company_id = $1
-          and ($2::text is null or s.number::text ilike $2 or r.reason ilike $2)`,
-      [tenant.companyId, termo ? `%${termo}%` : null],
+          and ($2::text is null or s.number::text ilike $2 or r.reason ilike $2)
+          and ($3::int is null or r.store_id = $3)`,
+      [tenant.companyId, termo ? `%${termo}%` : null, boundStoreId(tenant)],
     );
     const kpis = {
       returnCount: num(kpiRow?.return_count ?? 0),
@@ -1885,6 +1999,7 @@ export const resumeHeldFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "pdv.sell");
+    await assertStore(sql, tenant, data.storeId);
     // Um comando so (delete ... returning): com select e depois delete, dois
     // cliques em Recuperar (duas abas) liam a mesma venda antes de qualquer
     // um apagar, e o mesmo carrinho abria duas vezes.
@@ -1954,7 +2069,12 @@ export const discardHeldFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "pdv.sell");
-    await sql`delete from held_sales where id = ${data.id} and company_id = ${tenant.companyId}`;
+    const presa = boundStoreId(tenant);
+    await sql`
+      delete from held_sales
+       where id = ${data.id} and company_id = ${tenant.companyId}
+         and (${presa}::int is null or store_id = ${presa})
+    `;
     return { ok: true as const };
   });
 

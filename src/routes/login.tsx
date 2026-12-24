@@ -9,6 +9,7 @@ import { authClient, authEnabled, ensureCsrfCookie, multiTenantEnabled } from "@
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { APP_NAME } from "@/lib/constants";
 import { ROLE_LABELS, type Role } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { acceptInviteFn, openInviteFn, stashCompanyNameFn } from "@/lib/server/session";
 import { cn } from "@/lib/utils";
 
@@ -70,7 +71,7 @@ function LoginPage() {
     openInviteFn({ data: { token: conviteToken } })
       .then((info) => vivo && setConvite(info))
       .catch((err: unknown) =>
-        vivo && setConviteErro(err instanceof Error ? err.message : "Convite inválido ou expirado."),
+        vivo && setConviteErro(mensagemDeErro(err, "Não foi possível abrir o convite.")),
       );
     return () => {
       vivo = false;
@@ -84,7 +85,7 @@ function LoginPage() {
     acceptInviteFn({ data: { token: conviteToken } })
       .then(() => navigate({ to: "/app" }))
       .catch((err: unknown) =>
-        setConviteErro(err instanceof Error ? err.message : "Não foi possível aceitar o convite."),
+        setConviteErro(mensagemDeErro(err, "Não foi possível aceitar o convite.")),
       );
   }, [conviteToken, isPending, user, aceitando, navigate]);
 
@@ -188,7 +189,7 @@ function LoginPage() {
       if (conviteToken) await acceptInviteFn({ data: { token: conviteToken } });
       navigate({ to: "/app" });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Falha na autenticação.";
+      const msg = mensagemDeErro(err, "Não foi possível entrar.");
       // Depois que o login/cadastro deu certo, `user` fica truthy e a tela
       // passa a mostrar o bloco "aceitando o convite" (que só lê
       // `conviteErro`, nunca `error`) -- um erro do aceite gravado só em
@@ -247,7 +248,7 @@ function LoginPage() {
             </div>
 
             <h1 className="font-display text-4xl leading-[1.05] font-bold tracking-tight sm:text-5xl">
-              {signingUp ? "Criar a loja" : "Abrir a loja"}
+              {signingUp ? (conviteToken ? "Entrar na equipe" : "Criar a loja") : "Abrir a loja"}
             </h1>
             <p className="mt-2 text-base leading-relaxed text-muted-foreground">
               {convite

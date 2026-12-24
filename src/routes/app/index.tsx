@@ -1,40 +1,89 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
-import { useId, useMemo, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { useState, type ReactNode } from "react";
+import { BarList, ColumnChart, TrendChart } from "@/components/charts";
+import { GatedLink } from "@/components/no-access";
 import { KpiCard, PageHeader, PageSkeleton, QueryError } from "@/components/shared";
 import { ShiftDashboard } from "@/components/shift-dashboard";
-import { Badge } from "@/components/ui/badge";
+import { TargetMeter } from "@/components/target-meter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { useSelection } from "@/hooks/use-selection";
-import { chartTooltip } from "@/lib/chart";
-import { formatBRL, formatPct, formatQty } from "@/lib/format";
+import {
+  formatBRL,
+  formatDate,
+  formatDayMonth,
+  formatMonth,
+  formatPct,
+  formatQty,
+  formatWeekday,
+  plural,
+  splitItemName,
+} from "@/lib/format";
 import { pageTitle } from "@/lib/constants";
-import { PERIOD_OPTIONS, type PeriodKey } from "@/lib/period";
+import { PERIOD_OPTIONS, periodPace, type PeriodKey } from "@/lib/period";
 import { can } from "@/lib/permissions";
 import { NAV_ITEMS } from "@/lib/nav";
 import { dashboardFn, myShiftFn } from "@/lib/server/insight";
 import { listSellersFn } from "@/lib/server/party";
 import { getTenantFn } from "@/lib/server/session";
 
+type DashboardTarget = Awaited<ReturnType<typeof dashboardFn>>["targets"][number];
+
 export const Route = createFileRoute("/app/")({
   head: () => ({ meta: [{ title: pageTitle("Dashboard") }] }),
   component: DashboardPage,
 });
 
+/** Link discreto no canto do cartao, para a tela que tem o resto da lista. */
+function CardLink({ to, search, children }: { to: string; search?: Record<string, string>; children: ReactNode }) {
+  return (
+    <Link to={to} search={(search ?? {}) as never} className="shrink-0 text-xs font-medium text-primary hover:underline">
+      {children}
+    </Link>
+  );
+}
+
+/** Metas da loja e dos vendedores: o ritmo aparece uma vez so quando o periodo e o mesmo. */
+function TargetList({ targets }: { targets: DashboardTarget[] }) {
+  const [primeira] = targets;
+  const ritmo =
+    primeira && targets.every((t) => t.start === primeira.start && t.end === primeira.end)
+      ? periodPace(primeira.start, primeira.end)
+      : null;
+  return (
+    <>
+      {ritmo ? (
+        <p className="tabular text-xs text-muted-foreground">
+          {ritmo.daysLeft === 0
+            ? "Último dia do período."
+            : `${plural(ritmo.daysLeft, "dia restante", "dias restantes")}. O risco marca o esperado até hoje: ${formatPct(ritmo.elapsedPct)}.`}
+        </p>
+      ) : null}
+      {targets.map((t) => {
+        const falta = `Faltam ${formatBRL(Math.max(0, t.amount - t.realized))}`;
+        return (
+          <div key={t.id}>
+            {/* gap-3 junto com o truncate: sem folga, o nome cortado encosta no
+                percentual, porque o truncate ocupa toda a largura livre. */}
+            <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
+              <span className="truncate font-medium" title={t.name}>
+                {t.name}
+              </span>
+              <span className="tabular shrink-0 font-semibold whitespace-nowrap">{formatPct(t.progress)}</span>
+            </div>
+            <TargetMeter {...t} note={t.bonusHint || (ritmo && t.realized < t.amount ? falta : undefined)} />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+const HEADER = "flex-row items-baseline justify-between gap-3";
+const VAZIO = "text-sm text-muted-foreground";
+
 function DashboardPage() {
-  const chartGradientId = useId();
   const storeId = useSelection((s) => s.storeId);
   const sellerId = useSelection((s) => s.sellerId);
   const setSellerId = useSelection((s) => s.setSellerId);
@@ -63,23 +112,6 @@ function DashboardPage() {
     enabled: soTurno && activeStore > 0,
   });
 
-  const chart = useMemo(
-    () =>
-      (dash.data?.series ?? []).map((s) => ({
-        ...s,
-        label: s.date.slice(8, 10) + "/" + s.date.slice(5, 7),
-      })),
-    [dash.data],
-  );
-  const monthly = useMemo(
-    () =>
-      (dash.data?.monthly ?? []).map((m) => ({
-        ...m,
-        label: m.month.slice(5),
-      })),
-    [dash.data],
-  );
-
   if (tenant.data && !can(tenant.data.role, "dashboard.read")) {
     // Papel sem acesso ao painel (ex.: pdv) — manda pra primeira tela que
     // ele realmente pode ver, em vez de cair num erro de permissão no
@@ -100,16 +132,20 @@ function DashboardPage() {
     return <QueryError error={dash.error} fallback="Erro ao carregar o painel." />;
   }
   const d = dash.data!;
+  const ve = (perm: Parameters<typeof can>[1]) => can(tenant.data.role, perm);
+  const umDia = d.range.from === d.range.to;
+  const intervalo = (de: string, ate: string) => (de === ate ? formatDate(de) : `${formatDate(de)} a ${formatDate(ate)}`);
 
   return (
     <div>
       <PageHeader
         title="Dashboard"
-        description={`${tenant.data?.companyName ?? "Sua loja"}`}
+        description={`${intervalo(d.range.from, d.range.to)}, comparado com ${intervalo(d.range.prevFrom, d.range.prevTo)}`}
         actions={
-          <div className="flex flex-wrap gap-2">
+          <>
             <Select
               className="w-auto min-w-40"
+              aria-label="Período"
               value={period}
               onChange={(e) => setPeriod(e.target.value as PeriodKey)}
             >
@@ -121,6 +157,7 @@ function DashboardPage() {
             </Select>
             <Select
               className="w-auto min-w-48"
+              aria-label="Vendedor"
               value={sellerId ?? ""}
               onChange={(e) => setSellerId(e.target.value ? Number(e.target.value) : null)}
             >
@@ -131,124 +168,101 @@ function DashboardPage() {
                 </option>
               ))}
             </Select>
-          </div>
+          </>
         }
       />
 
       <div className="dash-stage">
-      <div className="dash-kpis kpi-grid">
-        <KpiCard label="Faturamento hoje" value={formatBRL(d.todayRevenue)} hint={`${d.todaySales} venda(s)`} />
-        <KpiCard label="Faturamento do mês" value={formatBRL(d.monthRevenue)} />
-        <KpiCard
-          label="Faturamento do período"
-          value={formatBRL(d.revenue)}
-          trend={{ value: d.trend.revenue, label: "vs período anterior" }}
-        />
-        <KpiCard
-          label="Ticket médio"
-          value={formatBRL(d.ticket)}
-          hint={`${d.salesCount} vendas`}
-          trend={{ value: d.trend.ticket, label: "vs anterior" }}
-        />
-        {/* Lucro/contas a pagar-receber/saldo sao dado de dono/gerente, nao
-            de quem opera o balcao -- "vendedor" tem dashboard.store
-            (faturamento/ranking do dia) mas nao finance.read. O servidor
-            ja zera esses campos pra quem nao pode ver (insight.ts); aqui
-            o card some de vez, em vez de mostrar "R$ 0,00" como se o lucro
-            fosse zero de verdade. */}
-        {d.canSeeFinance ? (
-          <>
+        {/* Sempre 4 ou 8 numeros, sem repetir nenhum: com "Mes atual" (o
+            padrao da tela) "Faturamento do mes" e "do periodo" eram o mesmo
+            valor lado a lado. O lugar vago vira a quantidade de vendas. */}
+        <div className="dash-kpis kpi-grid">
+          <KpiCard
+            label={
+              period === "month" ? "Faturamento do mês" : period === "today" ? "Faturamento hoje" : "Faturamento do período"
+            }
+            value={formatBRL(d.revenue)}
+            trend={{ value: d.trend.revenue, label: "vs anterior" }}
+          />
+          {period !== "today" ? (
             <KpiCard
-              label="Lucro estimado"
-              value={formatBRL(d.profit)}
-              tone={d.profit > 0 ? "success" : d.profit < 0 ? "danger" : "default"}
-              trend={{ value: d.trend.profit, label: "vs anterior" }}
+              label="Faturamento hoje"
+              value={formatBRL(d.todayRevenue)}
+              hint={plural(d.todaySales, "venda", "vendas")}
             />
-            <KpiCard label="Contas a receber" value={formatBRL(d.receivables)} />
+          ) : null}
+          {period !== "month" ? <KpiCard label="Faturamento do mês" value={formatBRL(d.monthRevenue)} /> : null}
+          {period === "today" || period === "month" ? (
             <KpiCard
-              label="Contas a pagar"
-              value={formatBRL(d.payables)}
-              tone={d.payables > 0 ? "warning" : "default"}
+              label="Vendas"
+              value={formatQty(d.salesCount)}
+              trend={{ value: d.trend.sales, label: "vs anterior" }}
             />
-            <KpiCard
-              label="Saldo financeiro"
-              value={formatBRL(d.balance)}
-              tone={d.balance > 0 ? "success" : d.balance < 0 ? "danger" : "default"}
-            />
-          </>
-        ) : null}
-      </div>
+          ) : null}
+          <KpiCard
+            label="Ticket médio"
+            value={formatBRL(d.ticket)}
+            trend={{ value: d.trend.ticket, label: "vs anterior" }}
+          />
+          {/* Lucro/contas a pagar-receber/saldo sao dado de dono/gerente, nao
+              de quem opera o balcao -- "vendedor" tem dashboard.store
+              (faturamento/ranking do dia) mas nao finance.read. O servidor
+              ja zera esses campos pra quem nao pode ver (insight.ts); aqui
+              o card some de vez, em vez de mostrar "R$ 0,00" como se o lucro
+              fosse zero de verdade. */}
+          {d.canSeeFinance ? (
+            <>
+              <KpiCard
+                label="Lucro estimado"
+                value={formatBRL(d.profit)}
+                tone={d.profit < 0 ? "danger" : "default"}
+                trend={{ value: d.trend.profit, label: "vs anterior" }}
+              />
+              <KpiCard
+                label="Contas a receber"
+                value={formatBRL(d.receivables)}
+                to="/app/financeiro"
+                search={{ tab: "receber" }}
+              />
+              {/* Ter conta a pagar nao e problema: so o saldo negativo avisa. */}
+              <KpiCard label="Contas a pagar" value={formatBRL(d.payables)} to="/app/financeiro" />
+              <KpiCard
+                label="Saldo financeiro"
+                value={formatBRL(d.balance)}
+                hint="a receber menos a pagar"
+                tone={d.balance < 0 ? "danger" : "default"}
+              />
+            </>
+          ) : null}
+        </div>
 
-      <Card className="dash-chart dash-fill">
+        <Card className="dash-chart dash-fill">
           <CardHeader>
-            <CardTitle>Vendas do período</CardTitle>
+            <CardTitle>{umDia ? "Vendas do dia" : "Vendas por dia"}</CardTitle>
           </CardHeader>
-          <CardContent className="h-full min-h-0">
-            {/* `chart` vem de `d.series`, que o servidor agora preenche com
-                zero em todo dia sem venda do período (insight.ts) -- sempre
-                tem pelo menos 1 entrada, nunca mais fica vazio. */}
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chart}>
-                <defs>
-                  <linearGradient id={chartGradientId} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--color-chart-1)" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="var(--color-chart-1)" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} stroke="var(--color-muted-foreground)" />
-                <YAxis
-                  tick={{ fontSize: 12 }}
-                  stroke="var(--color-muted-foreground)"
-                  tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v))}
-                />
-                <Tooltip {...chartTooltip} formatter={(v: number) => formatBRL(v)} />
-                <Area
-                  type="monotone"
-                  dataKey="total"
-                  stroke="var(--color-chart-1)"
-                  fill={`url(#${chartGradientId})`}
-                  dot={{ r: 3, strokeWidth: 0, fill: "var(--color-chart-1)" }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+          <CardContent className="h-full min-h-0 pt-2">
+            {/* `d.series` ja vem com zero em todo dia sem venda (insight.ts). */}
+            <TrendChart
+              data={d.series.map((s) => ({
+                label: formatDayMonth(s.date),
+                title: formatWeekday(s.date),
+                value: s.total,
+                note: plural(s.n, "venda", "vendas"),
+              }))}
+            />
           </CardContent>
         </Card>
         <Card className="dash-metas dash-fill">
-          <CardHeader>
+          <CardHeader className={HEADER}>
             <CardTitle>Metas</CardTitle>
+            {ve("targets.read") ? <CardLink to="/app/metas">Ver metas</CardLink> : null}
           </CardHeader>
-          <CardContent className="space-y-4 overflow-y-auto">
+          <CardContent className="scroll-hint space-y-4 overflow-y-auto pt-3">
             {d.targets.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nenhuma meta no período.</p>
+              <p className={VAZIO}>Nenhuma meta no período.</p>
             ) : (
-              d.targets.map((t) => (
-                <div key={t.id}>
-                  {/* gap-3 junto com o truncate: sem folga, o nome cortado
-                      encosta no percentual, porque o truncate faz o texto
-                      ocupar toda a largura livre. */}
-                  <div className="flex justify-between gap-3 text-sm">
-                    <span className="truncate">{t.name}</span>
-                    <span className="shrink-0 whitespace-nowrap tabular">{formatPct(t.progress)}</span>
-                  </div>
-                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-primary"
-                      style={{ width: `${Math.min(100, t.progress)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {formatBRL(t.realized)} de {formatBRL(t.amount)}
-                    {t.bonusHint ? ` · ${t.bonusHint}` : ""}
-                  </p>
-                </div>
-              ))
+              <TargetList targets={d.targets} />
             )}
-            {tenant.data && can(tenant.data.role, "targets.read") ? (
-              <Link to="/app/metas" className="text-xs text-primary hover:underline">
-                Gerenciar metas
-              </Link>
-            ) : null}
           </CardContent>
         </Card>
 
@@ -260,41 +274,34 @@ function DashboardPage() {
             <CardHeader>
               <CardTitle>Folha e retenções</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-block text-sm">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Comissões a pagar</span>
-                {/* shrink-0 + nowrap em todo valor destas listas: sem isso o
-                    numero encolhe junto com o rotulo e quebra no meio ("4 /"
-                    em cima do "8"). Quem deve absorver a falta de espaco e o
-                    texto, que corta com reticencias; o valor precisa continuar
-                    legivel de uma olhada. */}
-                <span className="shrink-0 whitespace-nowrap tabular font-medium">
-                  {formatBRL(d.pendingCommissionNet)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Retido no mês</span>
-                <span className="shrink-0 whitespace-nowrap tabular">{formatBRL(d.monthTaxWithheld)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Encargos (INSS/FGTS)</span>
-                <span className="shrink-0 whitespace-nowrap tabular">{formatBRL(d.monthEmployerCharges)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Folha paga no mês</span>
-                <span className="shrink-0 whitespace-nowrap tabular">{formatBRL(d.monthCommissionNet)}</span>
-              </div>
-              <div className="flex flex-wrap gap-3">
-                <Link to="/app/vendedores" className="text-xs text-primary hover:underline">
-                  Guia de retenções
-                </Link>
-                <Link
+            <CardContent className="space-y-block pt-4 text-sm">
+              {/* shrink-0 + nowrap em todo valor: sem isso o numero encolhe
+                  junto com o rotulo e quebra no meio. Quem absorve a falta de
+                  espaco e o texto, que corta com reticencias. */}
+              {(
+                [
+                  ["Comissões a pagar", d.pendingCommissionNet],
+                  ["Retido no mês", d.monthTaxWithheld],
+                  ["Encargos (INSS/FGTS)", d.monthEmployerCharges],
+                  ["Folha paga no mês", d.monthCommissionNet],
+                ] as const
+              ).map(([rotulo, valor]) => (
+                <div key={rotulo} className="flex items-baseline justify-between gap-3">
+                  <span className="truncate text-muted-foreground" title={rotulo}>
+                    {rotulo}
+                  </span>
+                  <span className="tabular shrink-0 font-medium whitespace-nowrap">{formatBRL(valor)}</span>
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                <CardLink to="/app/vendedores">Guia de retenções</CardLink>
+                <GatedLink
                   to="/app/configuracoes"
-                  search={{ tab: "impostos" } as never}
-                  className="text-xs text-primary hover:underline"
+                  search={{ tab: "impostos" }}
+                  className="text-xs font-medium text-primary hover:underline"
                 >
                   Alíquota de ISS
-                </Link>
+                </GatedLink>
               </div>
             </CardContent>
           </Card>
@@ -303,18 +310,17 @@ function DashboardPage() {
           <CardHeader>
             <CardTitle>Produtos mais vendidos</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-block">
+          <CardContent className="pt-4">
             {d.topProducts.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Ainda não há vendas neste período.</p>
+              <p className={VAZIO}>Ainda não há vendas neste período.</p>
             ) : (
-              d.topProducts.map((p) => (
-                <div key={p.name} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="truncate">{p.name}</span>
-                  <span className="shrink-0 whitespace-nowrap tabular text-muted-foreground">
-                    {formatQty(p.qty)} · {formatBRL(p.total)}
-                  </span>
-                </div>
-              ))
+              <BarList
+                compact
+                data={d.topProducts.map((p) => {
+                  const { name, variant } = splitItemName(p.name);
+                  return { name, value: p.total, detail: [variant, `${formatQty(p.qty)} un.`].filter(Boolean).join(" · ") };
+                })}
+              />
             )}
           </CardContent>
         </Card>
@@ -322,70 +328,63 @@ function DashboardPage() {
           <CardHeader>
             <CardTitle>Vendedores</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-block">
+          <CardContent className="pt-4">
             {d.topSellers.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nenhuma venda por vendedor neste período.</p>
+              <p className={VAZIO}>Nenhuma venda por vendedor neste período.</p>
             ) : (
-              d.topSellers.map((p) => (
-                <div key={p.name} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="truncate">{p.name}</span>
-                  <span className="shrink-0 whitespace-nowrap tabular">{formatBRL(p.total)}</span>
-                </div>
-              ))
+              <BarList compact data={d.topSellers.map((p) => ({ name: p.name, value: p.total }))} />
             )}
           </CardContent>
         </Card>
         <Card className="dash-stock dash-list">
-          <CardHeader>
+          <CardHeader className={HEADER}>
             <CardTitle>Estoque baixo</CardTitle>
+            {ve("stock.read") && d.lowStockCount > 0 ? (
+              <CardLink to="/app/estoque" search={{ filtro: "baixo" }}>
+                {d.lowStockCount > d.lowStock.length ? `Ver os ${formatQty(d.lowStockCount)}` : "Ver no estoque"}
+              </CardLink>
+            ) : null}
           </CardHeader>
-          <CardContent className="space-y-block">
+          <CardContent className="space-y-block pt-4">
             {d.lowStock.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nenhum alerta no momento.</p>
+              <p className={VAZIO}>Nenhum alerta no momento.</p>
             ) : (
-              d.lowStock.map((p) => (
-                <div key={p.name + p.store} className="flex items-center justify-between gap-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate">{p.name}</p>
-                    <p className="text-xs text-muted-foreground">{p.store}</p>
+              d.lowStock.map((p) => {
+                const { name, variant } = splitItemName(p.name);
+                // Com uma loja so (ou uma escolhida no topo) o nome dela se
+                // repetia em todas as linhas.
+                const loja = storeId == null && tenant.data.stores.length > 1 && p.store !== "—" ? p.store : "";
+                return (
+                  <div key={p.name + p.store} className="text-sm">
+                    <p className="flex items-baseline justify-between gap-3">
+                      <span className="truncate" title={p.name}>
+                        {name}
+                      </span>
+                      <span className="tabular shrink-0 font-semibold text-warning">{formatQty(p.quantity)}</span>
+                    </p>
+                    <p className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+                      <span className="truncate">{[variant, loja].filter(Boolean).join(" · ")}</span>
+                      <span className="tabular shrink-0">mín. {formatQty(p.minStock)}</span>
+                    </p>
                   </div>
-                  <Badge variant="warning" className="shrink-0 whitespace-nowrap">
-                    {formatQty(p.quantity)} / {formatQty(p.minStock)}
-                  </Badge>
-                </div>
-              ))
+                );
+              })
             )}
           </CardContent>
         </Card>
 
-      <Card className="dash-monthly dash-fill">
-        <CardHeader>
-          <CardTitle>Evolução mensal</CardTitle>
-        </CardHeader>
-        <CardContent className="min-h-0 h-full">
-          {monthly.length === 0 ? (
-            <div className="flex h-full items-center justify-center">
-              <p className="text-sm text-muted-foreground">Ainda não há vendas nos últimos meses.</p>
-            </div>
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthly}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                <XAxis dataKey="label" tick={{ fontSize: 12 }} stroke="var(--color-muted-foreground)" />
-                <YAxis
-                  tick={{ fontSize: 12 }}
-                  stroke="var(--color-muted-foreground)"
-                  tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v))}
-                />
-                <Tooltip {...chartTooltip} formatter={(v: number) => formatBRL(v)} />
-                {/* maxBarSize: sem teto, 1 unico mes de historico (loja nova)
-                    virava uma barra ocupando ~90% da largura do grafico. */}
-                <Bar dataKey="total" fill="var(--color-chart-1)" radius={[6, 6, 0, 0]} maxBarSize={56} />
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </CardContent>
-      </Card>
+        <Card className="dash-monthly dash-fill">
+          <CardHeader>
+            <CardTitle>Evolução mensal</CardTitle>
+          </CardHeader>
+          <CardContent className="h-full min-h-0 pt-2">
+            {d.monthly.length === 0 ? (
+              <p className={VAZIO}>Ainda não há vendas nos últimos meses.</p>
+            ) : (
+              <ColumnChart data={d.monthly.map((m) => ({ label: formatMonth(m.month), value: m.total }))} />
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

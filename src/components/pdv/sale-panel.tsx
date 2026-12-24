@@ -115,7 +115,7 @@ export function SalePanel(p: SalePanelProps) {
         <label className="mt-2 flex items-center gap-2">
           <span className="w-20 shrink-0 text-xs text-muted-foreground">Vendedor</span>
           <Select
-            className="h-9 rounded-sm text-sm"
+            className="h-9 rounded-md text-sm"
             value={p.sellerId ?? ""}
             onChange={(e) => p.onSeller(e.target.value ? Number(e.target.value) : null)}
           >
@@ -173,7 +173,7 @@ export function SalePanel(p: SalePanelProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="-mr-2 h-7 gap-1.5 rounded-sm px-2"
+            className="-mr-2 h-7 gap-1.5 rounded-md px-2"
             onClick={p.onPay}
             disabled={vazio}
           >
@@ -255,7 +255,7 @@ export function SalePanel(p: SalePanelProps) {
             rows={2}
             maxLength={500}
             autoFocus={notasAbertas && !p.notes}
-            className="mt-1 w-full resize-none rounded-sm border border-input bg-card px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+            className="mt-1 w-full resize-none rounded-md border border-input bg-card px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
             placeholder="Vai no registro da venda"
             value={p.notes}
             onChange={(e) => p.onNotes(e.target.value)}
@@ -335,7 +335,7 @@ export function SalePanel(p: SalePanelProps) {
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-8 rounded-sm"
+                className="h-8 rounded-md"
                 onClick={() => setConfirmarCancelar(false)}
               >
                 Não
@@ -343,7 +343,7 @@ export function SalePanel(p: SalePanelProps) {
               <Button
                 size="sm"
                 variant="destructive"
-                className="h-8 rounded-sm"
+                className="h-8 rounded-md"
                 onClick={() => {
                   setConfirmarCancelar(false);
                   p.onCancel();
@@ -399,7 +399,7 @@ function SecondaryAction({
       variant="outline"
       title={kbd ? `${label} (${kbd})` : label}
       className={cn(
-        "pdv-secondary h-10 justify-start gap-2 rounded-sm px-3 text-sm font-normal [&_svg]:size-4 [&_svg]:text-muted-foreground",
+        "pdv-secondary h-10 justify-start gap-2 rounded-md px-3 text-sm font-normal [&_svg]:size-4 [&_svg]:text-muted-foreground",
         active && "border-primary/40 bg-accent/60",
       )}
       onClick={onClick}

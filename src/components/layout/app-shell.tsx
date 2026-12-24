@@ -1,46 +1,35 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import {
-  Bell,
-  ChevronsLeft,
-  ChevronsRight,
-  ChevronsUpDown,
-  Menu,
-  Moon,
-  Search,
-  Store,
-  Sun,
-} from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BrandMark, BrandWordmark } from "@/components/brand";
+import { useRouterState } from "@tanstack/react-router";
+import { ChevronsLeft, ChevronsRight, ChevronsUpDown, Menu, Moon, Store, Sun } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { BrandMark } from "@/components/brand";
+import { NoAccess } from "@/components/no-access";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown";
-import { Input } from "@/components/ui/input";
-import { Kbd } from "@/components/ui/kbd";
 import { Select } from "@/components/ui/select";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useSelection } from "@/hooks/use-selection";
+import { useSidebar } from "@/hooks/use-sidebar";
 import { useTheme } from "@/hooks/use-theme";
 import { UserButton } from "@/lib/auth/gates";
-import { runAction } from "@/lib/run-action";
 import { ensureCsrfCookie } from "@/lib/auth/client";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
-import { NAV_GROUPS, NAV_ITEMS } from "@/lib/nav";
+import { blockedNav, isNavActive, NAV_ITEMS } from "@/lib/nav";
 import { can, ROLE_LABELS, type Role } from "@/lib/permissions";
-import { globalSearchFn, listNotificationsFn, markNotificationReadFn } from "@/lib/server/session";
 import type { Tenant } from "@/lib/server/context";
 import { cn } from "@/lib/utils";
+import { GlobalSearch } from "./global-search";
+import { NotifBell } from "./notif-bell";
+import { SidebarBody } from "./sidebar";
 
 export function AppShell({ tenant, children }: { tenant: Tenant; children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const { collapsed, toggle: toggleSidebar } = useSidebar();
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isPdv = pathname.startsWith("/app/pdv");
@@ -52,9 +41,8 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
   // enquanto -- dispositivo fixo de balcao, decisao consciente.
   const isPdvTablet = pathname.startsWith("/app/pdv-tablet");
   const items = NAV_ITEMS.filter((i) => can(tenant.role as Role, i.perm));
-  const current = items.find((i) =>
-    i.href === "/app" ? pathname === "/app" : pathname.startsWith(i.href),
-  );
+  const current = items.find((i) => isNavActive(i.href, pathname));
+  const blocked = blockedNav(pathname, (perm) => can(tenant.role as Role, perm));
 
   useEffect(() => {
     ensureCsrfCookie();
@@ -87,25 +75,32 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div
-        className={cn(
-          "app-canvas min-h-screen bg-background",
-          isPdvTablet && "h-dvh min-h-0 overflow-hidden",
-        )}
-      >
+      {/* print:min-h-0: a altura minima da tela virava uma folha em branco. */}
+      <div className={cn("min-h-screen bg-background print:min-h-0", isPdvTablet && "h-dvh min-h-0 overflow-hidden")}>
+        <a
+          href="#conteudo"
+          className="no-print sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+          onClick={(e) => {
+            // Foco direto, sem mexer na URL (o hash e do roteador).
+            e.preventDefault();
+            document.getElementById("conteudo")?.focus();
+          }}
+        >
+          Pular para o conteúdo
+        </a>
         <aside
           className={cn(
-            "no-print fixed inset-y-0 left-0 z-30 hidden flex-col bg-sidebar text-sidebar-foreground md:flex",
-            collapsed ? "w-16" : "w-64",
+            "app-sidebar no-print fixed inset-y-0 left-0 z-30 hidden flex-col bg-sidebar text-sidebar-foreground md:flex",
             isPdv && "md:hidden",
           )}
         >
-          <SidebarBody tenant={tenant} items={items} collapsed={collapsed} pathname={pathname} />
+          <SidebarBody companyName={tenant.companyName} items={items} collapsed={collapsed} pathname={pathname} />
           <button
             type="button"
-            className="flex h-12 items-center gap-2 border-t border-sidebar-foreground/10 px-3 text-xs text-sidebar-muted hover:text-sidebar-foreground"
-            onClick={() => setCollapsed((v) => !v)}
+            className="nav-toggle"
+            onClick={toggleSidebar}
             aria-label={collapsed ? "Expandir menu" : "Recolher menu"}
+            title={collapsed ? "Expandir menu" : undefined}
           >
             {collapsed ? (
               <ChevronsRight className="mx-auto size-4" />
@@ -122,9 +117,9 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetContent side="left" className="p-0">
               <SidebarBody
-                tenant={tenant}
+                companyName={tenant.companyName}
                 items={items}
-                collapsed={false}
+                touch
                 pathname={pathname}
                 onNavigate={() => setMobileOpen(false)}
               />
@@ -132,36 +127,26 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
           </Sheet>
         )}
 
-        <div
-          className={cn(
-            "app-frame",
-            isPdvTablet && "is-headerless",
-            isPdv ? "" : "md:pl-64",
-            !isPdv && collapsed && "md:pl-16",
-          )}
-        >
+        <div className={cn("app-frame", isPdvTablet && "is-headerless", !isPdv && "has-sidebar")}>
           {isPdvTablet ? null : (
-            <header className="app-header topbar no-print sticky top-0 z-20 h-16 border-b border-border px-4 sm:px-6">
-              <div className="topbar-start">
+            <header className="app-header topbar no-print sticky top-0 z-20">
+              {/* Com o menu ao lado o nome da tela ja esta no menu e no titulo;
+                  repetido aqui, ele ainda empurrava a busca para um lugar
+                  diferente em cada pagina. Fica so onde nao ha menu. */}
+              <div className={cn("topbar-start", !isPdv && "md:hidden")}>
                 {isPdv ? null : (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="md:hidden"
-                    onClick={() => setMobileOpen(true)}
-                    aria-label="Abrir menu"
-                  >
+                  <Button variant="ghost" size="icon" onClick={() => setMobileOpen(true)} aria-label="Abrir menu">
                     <Menu className="size-4" />
                   </Button>
                 )}
-                <BrandMark className={cn("topbar-brand size-7", !isPdv && "md:hidden")} />
-                {current ? <p className="topbar-label ed-label truncate">{current.label}</p> : null}
+                <BrandMark className="topbar-brand size-7" />
+                {current ? <p className="topbar-label truncate text-sm font-medium">{current.label}</p> : null}
               </div>
               {/* O PDV ja tem a propria busca de produto (maior, otimizada
                   pra leitor de codigo de barras) logo abaixo deste topbar --
                   as duas juntas pareciam dois campos de busca de produto na
                   mesma tela, com estilos diferentes. */}
-              {isPdv ? null : <GlobalSearch />}
+              {isPdv ? null : <GlobalSearch items={items} />}
               <div className="topbar-end">
                 <StorePicker tenant={tenant} />
                 <NotifBell />
@@ -170,94 +155,24 @@ export function AppShell({ tenant, children }: { tenant: Tenant; children: React
               </div>
             </header>
           )}
-          <div
+          <main
             key={pathname}
-            className={cn("app-main content-pane page-pad page-enter", isPdv && "p-0")}
+            id="conteudo"
+            tabIndex={-1}
+            className={cn("app-main content-pane page-pad page-enter outline-none", isPdv && "p-0")}
           >
-            {children}
-          </div>
+            {blocked ? (
+              <NoAccess
+                title={`Sem acesso a ${blocked.label}`}
+                description="Seu perfil não inclui esta tela. Se precisar dela, peça a um administrador."
+              />
+            ) : (
+              children
+            )}
+          </main>
         </div>
       </div>
     </TooltipProvider>
-  );
-}
-
-function SidebarBody({
-  tenant,
-  items,
-  collapsed,
-  pathname,
-  onNavigate,
-}: {
-  tenant: Tenant;
-  items: typeof NAV_ITEMS;
-  collapsed: boolean;
-  pathname: string;
-  onNavigate?: () => void;
-}) {
-  const grouped = NAV_GROUPS.map((g) => ({
-    label: g.label,
-    items: g.hrefs
-      .map((href) => items.find((i) => i.href === href))
-      .filter(Boolean) as typeof NAV_ITEMS,
-  })).filter((g) => g.items.length > 0);
-
-  return (
-    <>
-      <div
-        className={cn("flex items-center gap-2.5 px-3 py-4", collapsed && "justify-center px-2")}
-      >
-        <BrandMark className="size-9" />
-        {!collapsed ? (
-          <div className="min-w-0">
-            <BrandWordmark className="text-sm text-sidebar-foreground" />
-            <p className="mt-1 truncate text-xs text-sidebar-muted">{tenant.companyName}</p>
-          </div>
-        ) : null}
-      </div>
-      <nav className="flex-1 space-y-4 overflow-y-auto px-2 pb-4">
-        {grouped.map((group) => (
-          <div key={group.label}>
-            {!collapsed ? <p className="ed-label mb-1.5 px-2.5">{group.label}</p> : null}
-            <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const active =
-                  item.href === "/app" ? pathname === "/app" : pathname.startsWith(item.href);
-                const Icon = item.icon;
-                const link = (
-                  <Link
-                    key={item.href}
-                    to={item.href}
-                    aria-label={item.label}
-                    onClick={onNavigate}
-                    className={cn(
-                      "relative flex h-10 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors duration-150",
-                      "focus-visible:ring-2 focus-visible:ring-sidebar-foreground/60 focus-visible:outline-none",
-                      "before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:rounded-full before:bg-sidebar-foreground before:transition-opacity before:duration-150",
-                      active
-                        ? "bg-sidebar-accent text-sidebar-foreground before:opacity-100"
-                        : "text-sidebar-muted before:opacity-0 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
-                      item.accent && !active && "text-sidebar-foreground",
-                      collapsed && "justify-center px-0",
-                    )}
-                  >
-                    <Icon className="size-4 shrink-0" />
-                    {!collapsed ? <span className="truncate">{item.label}</span> : null}
-                  </Link>
-                );
-                if (!collapsed) return link;
-                return (
-                  <Tooltip key={item.href}>
-                    <TooltipTrigger asChild>{link}</TooltipTrigger>
-                    <TooltipContent side="right">{item.label}</TooltipContent>
-                  </Tooltip>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </nav>
-    </>
   );
 }
 
@@ -284,9 +199,9 @@ function StorePicker({ tenant }: { tenant: Tenant }) {
   if (restrito) {
     const nome = tenant.stores.find((s) => s.id === tenant.homeStoreId)?.name ?? "Loja";
     return (
-      <div className="store-picker store-picker--fixed flex w-48 items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
-        <Store className="size-3.5 shrink-0" />
-        <span className="truncate">{nome}</span>
+      <div className="store-picker store-picker--fixed flex h-10 w-48 items-center gap-2 rounded-md border border-border bg-background px-3 text-sm">
+        <Store className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate" title={nome}>{nome}</span>
       </div>
     );
   }
@@ -295,9 +210,9 @@ function StorePicker({ tenant }: { tenant: Tenant }) {
     <label
       className={cn("store-picker relative flex w-48 items-center", semEscolha && "store-picker--fixed")}
     >
-      <Store className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+      <Store className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
       <Select
-        className="h-10 w-full min-w-0 bg-muted pl-8 text-sm"
+        className="w-full min-w-0 border-border bg-background pl-9"
         value={current ?? ""}
         onChange={(e) => setStoreId(Number(e.target.value))}
         aria-label="Loja"
@@ -315,7 +230,13 @@ function StorePicker({ tenant }: { tenant: Tenant }) {
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
   return (
-    <Button variant="ghost" size="icon" onClick={toggle} aria-label="Alternar tema">
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={toggle}
+      aria-label="Alternar tema"
+      title={theme === "dark" ? "Usar tema claro" : "Usar tema escuro"}
+    >
       {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
     </Button>
   );
@@ -352,209 +273,4 @@ function UserMenu({ tenant }: { tenant: Tenant }) {
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-function NotifBell() {
-  const [open, setOpen] = useState(false);
-  // O tipo vem da propria funcao de servidor: redeclarar a forma aqui foi o
-  // que deixou `dismissible` de fora quando o servidor passou a mandar.
-  const [items, setItems] = useState<Awaited<ReturnType<typeof listNotificationsFn>>>([]);
-
-  function load() {
-    listNotificationsFn()
-      .then(setItems)
-      .catch(() => setItems([]));
-  }
-
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 60000);
-    return () => clearInterval(t);
-  }, []);
-
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="Notificações" className="relative">
-          <Bell className="size-4" />
-          {items.length ? (
-            <span className="absolute top-0.5 right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[0.6875rem] leading-none font-semibold text-primary-foreground tabular">
-              {items.length > 9 ? "9+" : items.length}
-            </span>
-          ) : null}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80 p-1">
-        <div className="flex items-center justify-between px-2 py-1.5">
-          <DropdownMenuLabel className="p-0">Notificações</DropdownMenuLabel>
-          {/*
-            "Limpar" so aparece quando ha aviso DISPENSAVEL.
-
-            Os derivados (estoque baixo, cobranca, tarefas) sao estado, nao
-            evento: somem quando o problema acaba, e nao ha o que marcar
-            como lido. Antes o botao aparecia sempre que houvesse qualquer
-            item -- a pessoa clicava, nada mudava, e a conclusao razoavel
-            era que o sistema estava quebrado.
-          */}
-          {items.some((n) => n.dismissible) ? (
-            <button
-              type="button"
-              className="text-xs font-medium text-primary"
-              onClick={async () => {
-                await runAction(() => markNotificationReadFn({ data: {} }), {
-                  erro: "Não foi possível limpar as notificações.",
-                });
-                load();
-              }}
-            >
-              Limpar
-            </button>
-          ) : null}
-        </div>
-        {items.length === 0 ? (
-          <p className="px-2 py-8 text-center text-sm text-muted-foreground">Tudo em dia.</p>
-        ) : (
-          items.map((n) => (
-            <DropdownMenuItem key={n.id} asChild>
-              <Link
-                to={n.href}
-                className="flex flex-col items-start gap-0.5"
-                onClick={() => {
-                  const id = Number(n.id);
-                  if (Number.isFinite(id) && id > 0) {
-                    // `.then` sem `.catch` era rejeicao nao tratada no
-                    // console; marcar como lida falhando nao deve atrapalhar
-                    // a navegacao, entao aqui o erro so e engolido de
-                    // proposito -- e o unico lugar em que isso e aceitavel.
-                    void markNotificationReadFn({ data: { id } })
-                      .then(load)
-                      .catch(() => undefined);
-                  }
-                  setOpen(false);
-                }}
-              >
-                <span className="text-sm font-medium">{n.title}</span>
-                <span className="text-xs text-muted-foreground">{n.body}</span>
-              </Link>
-            </DropdownMenuItem>
-          ))
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function GlobalSearch() {
-  const navigate = useNavigate();
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
-  const [hits, setHits] = useState<
-    { type: string; id: number; title: string; subtitle: string; href: string }[]
-  >([]);
-
-  // O atalho aceita Ctrl E Cmd (ver onKey abaixo), mas a DICA precisa mostrar
-  // a tecla que existe no teclado de quem esta olhando -- os terminais de loja
-  // sao Windows, e "⌘" nem existe la. Comeca em "Ctrl K" (igual no SSR e no
-  // primeiro render do cliente, senao da hydration mismatch) e so vira "⌘K"
-  // depois de montar, se for mesmo um Mac.
-  const [shortcutHint, setShortcutHint] = useState("Ctrl K");
-  useEffect(() => {
-    if (/mac|iphone|ipad|ipod/i.test(`${navigator.platform} ${navigator.userAgent}`)) {
-      setShortcutHint("⌘K");
-    }
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setOpen(true);
-        document.getElementById("global-search")?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  /*
-    Sem isto, uma resposta mais LENTA de um termo mais VELHO podia chegar
-    DEPOIS de uma mais rapida de um termo mais novo e sobrescrever o
-    resultado certo na tela -- digitar rapido ("cal" -> "calça") sem
-    nenhum aviso de que o resultado nao bate mais com o campo. O debounce
-    (setTimeout) ja evita disparo por tecla; isto aqui cobre a corrida
-    ENTRE requisicoes ja disparadas.
-  */
-  const buscaAtual = useRef(0);
-  useEffect(() => {
-    if (!open) return;
-    const t = setTimeout(() => {
-      const minha = ++buscaAtual.current;
-      if (q.trim().length < 2) {
-        setHits([]);
-        return;
-      }
-      globalSearchFn({ data: { q } })
-        .then((r) => {
-          if (buscaAtual.current === minha) setHits(r);
-        })
-        .catch(() => {
-          if (buscaAtual.current === minha) setHits([]);
-        });
-    }, 180);
-    return () => clearTimeout(t);
-  }, [q, open]);
-
-  const box = useMemo(
-    () => (
-      <div className="topbar-search group relative min-w-0 w-full max-w-xl">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary" />
-        <Input
-          id="global-search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 180)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") e.currentTarget.blur();
-          }}
-          placeholder="Buscar produto, cliente ou venda…"
-          aria-label="Buscar produto, cliente ou venda"
-          className="h-10 bg-muted pl-9 pr-14"
-        />
-        <Kbd className="topbar-kbd absolute top-1/2 right-2 -translate-y-1/2">{shortcutHint}</Kbd>
-        {open && hits.length > 0 ? (
-          <Card className="absolute top-11 z-40 w-full overflow-hidden p-1 shadow-pop">
-            {hits.map((h) => (
-              <button
-                key={`${h.type}-${h.id}`}
-                type="button"
-                className="flex w-full flex-col rounded-md px-3 py-2 text-left hover:bg-muted"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  const [path, qs] = h.href.split("?");
-                  const id = new URLSearchParams(qs ?? "").get("id");
-                  void navigate({
-                    to: path,
-                    search: id ? { id: Number(id) } : {},
-                  } as never);
-                  setOpen(false);
-                  // No celular a busca fica aberta enquanto tem foco; sem soltar
-                  // o foco ela continuaria cobrindo a barra depois de navegar.
-                  document.getElementById("global-search")?.blur();
-                }}
-              >
-                <span className="text-sm">{h.title}</span>
-                <span className="text-xs text-muted-foreground">
-                  {h.type} · {h.subtitle}
-                </span>
-              </button>
-            ))}
-          </Card>
-        ) : null}
-      </div>
-    ),
-    [hits, navigate, open, q, shortcutHint],
-  );
-
-  return box;
 }

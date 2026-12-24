@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { useDebounced } from "@/hooks/use-debounced";
 import { maskBrDoc, parseBrDocument } from "@/lib/document";
 import { formatBRL, formatDoc } from "@/lib/format";
+import { mensagemDeErro } from "@/lib/run-action";
 import { listCustomersFn } from "@/lib/server/party";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +40,9 @@ export function CustomerDialog(p: Props) {
     enabled: p.open,
     placeholderData: keepPreviousData,
   });
+  // Caixa e pdv recebem o saldo nulo do servidor: sem o aviso "débito" e sem o
+  // filtro "Com débito". O limite de crédito segue barrando no checkout.
+  const veSaldo = customers.data?.kpis.openBalance != null;
   const found = customers.data?.items ?? [];
   const total = customers.data?.total ?? 0;
   const options =
@@ -52,7 +56,7 @@ export function CustomerDialog(p: Props) {
       try {
         parseBrDocument(p.cpf, "any");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Documento inválido.");
+        toast.error(mensagemDeErro(err, "Documento inválido."));
         return;
       }
     }
@@ -78,7 +82,7 @@ export function CustomerDialog(p: Props) {
                 placeholder="Só números"
                 value={p.cpf}
                 onChange={(e) => p.onCpf(maskBrDoc(e.target.value))}
-                className="h-11 rounded-sm pl-9 text-base tabular"
+                className="h-11 rounded-md pl-9 text-base tabular"
                 autoFocus
               />
             </div>
@@ -91,7 +95,7 @@ export function CustomerDialog(p: Props) {
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="rounded-sm pl-9"
+                className="rounded-md pl-9"
                 placeholder="Nome, telefone ou documento"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -110,12 +114,14 @@ export function CustomerDialog(p: Props) {
                 {label}
               </Chip>
             ))}
-            <Chip active={debit} onClick={() => setDebit((v) => !v)}>
-              Com débito
-            </Chip>
+            {veSaldo ? (
+              <Chip active={debit} onClick={() => setDebit((v) => !v)}>
+                Com débito
+              </Chip>
+            ) : null}
           </div>
           <Select
-            className="mt-block rounded-sm"
+            className="mt-block rounded-md"
             aria-label="Cliente cadastrado"
             value={p.customerId ?? ""}
             onChange={(e) => {
@@ -131,7 +137,7 @@ export function CustomerDialog(p: Props) {
               <option key={c.id} value={c.id}>
                 {c.name}
                 {c.document ? ` · ${formatDoc(c.document)}` : ""}
-                {c.open_balance > 0 ? ` · débito ${formatBRL(c.open_balance)}` : ""}
+                {c.open_balance != null && c.open_balance > 0 ? ` · débito ${formatBRL(c.open_balance)}` : ""}
               </option>
             ))}
           </Select>
@@ -142,10 +148,10 @@ export function CustomerDialog(p: Props) {
           ) : null}
 
           <DialogFooter>
-            <Button type="button" variant="outline" className="h-11 rounded-sm" onClick={p.onSkip}>
+            <Button type="button" variant="outline" className="h-11 rounded-md" onClick={p.onSkip}>
               Pular
             </Button>
-            <Button type="submit" className="h-11 rounded-sm">
+            <Button type="submit" className="h-11 rounded-md">
               Confirmar
             </Button>
           </DialogFooter>
@@ -162,7 +168,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "h-8 rounded-sm border px-3 text-xs font-medium transition-colors",
+        "h-8 rounded-md border px-3 text-xs font-medium transition-colors",
         active
           ? "border-primary bg-primary text-primary-foreground"
           : "border-border bg-card text-foreground hover:bg-muted",

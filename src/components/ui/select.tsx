@@ -32,7 +32,7 @@ export function Select({
   return (
     <select
       className={cn(
-        "flex h-10 w-full appearance-none rounded-lg border border-transparent bg-muted bg-no-repeat bg-[position:right_0.65rem_center] bg-[length:16px] px-3 pr-9 text-sm text-foreground transition-colors focus-visible:border-input focus-visible:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-10 w-full appearance-none rounded-md border border-input bg-card bg-no-repeat bg-[position:right_0.65rem_center] bg-[length:16px] px-3 pr-9 text-sm text-ellipsis text-foreground transition-colors hover:border-foreground/45 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60",
         className,
       )}
       style={{ backgroundImage: theme === "dark" ? CHEVRON_DARK : CHEVRON_LIGHT, ...style }}

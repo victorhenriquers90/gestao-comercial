@@ -80,7 +80,7 @@ export function TouchSalePanel(p: SalePanelProps) {
         <label className="mt-3 flex items-center gap-2">
           <span className="w-20 shrink-0 text-sm text-muted-foreground">Vendedor</span>
           <Select
-            className="h-14 rounded-sm text-base"
+            className="h-14 rounded-md text-base"
             value={p.sellerId ?? ""}
             onChange={(e) => p.onSeller(e.target.value ? Number(e.target.value) : null)}
           >
@@ -137,7 +137,7 @@ export function TouchSalePanel(p: SalePanelProps) {
           <span className="ed-label">Pagamento</span>
           <Button
             variant="outline"
-            className="h-12 rounded-sm px-4 text-base"
+            className="h-12 rounded-md px-4 text-base"
             onClick={p.onPay}
             disabled={vazio}
           >
@@ -218,7 +218,7 @@ export function TouchSalePanel(p: SalePanelProps) {
             rows={2}
             maxLength={500}
             autoFocus={notasAbertas && !p.notes}
-            className="mt-1 w-full resize-none rounded-sm border border-input bg-card px-3 py-2.5 text-base focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+            className="mt-1 w-full resize-none rounded-md border border-input bg-card px-3 py-2.5 text-base focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
             placeholder="Vai no registro da venda"
             value={p.notes}
             onChange={(e) => p.onNotes(e.target.value)}
@@ -228,7 +228,7 @@ export function TouchSalePanel(p: SalePanelProps) {
       ) : null}
 
       <div className="pdvt-actions">
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-4 gap-1.5">
           <TouchSecondaryAction
             icon={<Percent />}
             label="Desconto"
@@ -249,7 +249,9 @@ export function TouchSalePanel(p: SalePanelProps) {
           />
           <TouchSecondaryAction
             icon={<MessageSquareText />}
-            label="Observação"
+            // Quatro na linha: "Observação" inteiro nao cabe em 70px.
+            label="Obs."
+            name="Observação"
             onClick={() => setNotasAbertas(true)}
             active={Boolean(p.notes)}
           />
@@ -284,14 +286,14 @@ export function TouchSalePanel(p: SalePanelProps) {
                   recuar primeiro, destrutivo por ultimo. */}
               <Button
                 variant="ghost"
-                className="h-11 rounded-sm px-4"
+                className="h-11 rounded-md px-4"
                 onClick={() => setConfirmarCancelar(false)}
               >
                 Não
               </Button>
               <Button
                 variant="destructive"
-                className="h-11 rounded-sm px-4"
+                className="h-11 rounded-md px-4"
                 onClick={() => {
                   setConfirmarCancelar(false);
                   p.onCancel();
@@ -303,7 +305,7 @@ export function TouchSalePanel(p: SalePanelProps) {
           ) : (
             <button
               type="button"
-              className="rounded-sm px-3 py-2 text-base text-muted-foreground transition-colors disabled:pointer-events-none disabled:opacity-40"
+              className="rounded-md px-3 py-2 text-base text-muted-foreground transition-colors disabled:pointer-events-none disabled:opacity-40"
               disabled={vazio}
               onClick={() => setConfirmarCancelar(true)}
             >
@@ -328,6 +330,7 @@ function SumRow({ label, value, tone }: { label: string; value: string; tone?: "
 function TouchSecondaryAction({
   icon,
   label,
+  name,
   badge,
   active,
   onClick,
@@ -335,6 +338,8 @@ function TouchSecondaryAction({
 }: {
   icon: ReactNode;
   label: string;
+  /** Nome por extenso, quando o rotulo vai abreviado. */
+  name?: string;
   badge?: number;
   active?: boolean;
   onClick: () => void;
@@ -344,16 +349,18 @@ function TouchSecondaryAction({
     <Button
       variant="outline"
       className={cn(
-        "h-14 justify-start gap-2.5 rounded-sm px-4 text-base font-normal [&_svg]:size-5 [&_svg]:text-muted-foreground",
+        "relative h-16 min-w-0 flex-col gap-1 rounded-md px-0.5 text-xs font-normal [&_svg]:size-5 [&_svg]:text-muted-foreground",
         active && "border-primary/40 bg-accent/60",
       )}
+      aria-label={name}
+      title={name}
       onClick={onClick}
       disabled={disabled}
     >
       {icon}
-      <span className="truncate">{label}</span>
+      <span className="max-w-full truncate">{label}</span>
       {badge ? (
-        <span className="ml-auto grid h-6 min-w-6 place-items-center rounded-full bg-primary px-1.5 text-xs leading-none font-semibold text-primary-foreground tabular">
+        <span className="absolute top-1 right-1 grid h-6 min-w-6 place-items-center rounded-full bg-primary px-1.5 text-xs leading-none font-semibold text-primary-foreground tabular">
           {badge}
         </span>
       ) : null}

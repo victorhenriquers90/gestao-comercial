@@ -28,7 +28,7 @@ export function CustomerPicker({ value, onChange, placeholder, disabled, ariaLab
       describe={(c) => ({
         title: c.name,
         subtitle: [c.document ? formatDoc(c.document) : null, c.phone].filter(Boolean).join(" · ") || "sem documento",
-        aside: c.open_balance > 0 ? `débito ${formatBRL(c.open_balance)}` : undefined,
+        aside: c.open_balance != null && c.open_balance > 0 ?`débito ${formatBRL(c.open_balance)}` : undefined,
       })}
       placeholder={placeholder ?? "Digite nome, documento ou telefone"}
       ariaLabel={ariaLabel ?? "Buscar cliente por nome, documento ou telefone"}

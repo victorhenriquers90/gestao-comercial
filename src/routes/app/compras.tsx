@@ -6,24 +6,22 @@ import { toast } from "sonner";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
-import { clickableRow, ConfirmBar, DataTable, EmptyState, KpiCard, Pager, PageHeader, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { clickableRow, ConfirmBar, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, PanelSkeleton, QueryError, Td, TdActions, Th, ThActions, toggleSort, type SortState } from "@/components/shared";
+import { SearchField, Toolbar } from "@/components/toolbar";
+import { PurchaseDialog, type PurchaseDetail } from "@/components/purchase-dialog";
 import { PurchaseSuggestionPanel } from "@/components/purchase-suggestion-panel";
-import { type PickedSupplier, SupplierPicker } from "@/components/supplier-picker";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useSearchId } from "@/hooks/use-search-id";
 import { useSelection } from "@/hooks/use-selection";
-import { PURCHASE_STATUS, PURCHASE_STATUS_LABELS, pageTitle } from "@/lib/constants";
-import { formatBRL, formatDate, formatDateTime, formatQty } from "@/lib/format";
+import { PURCHASE_STATUS_LABELS, pageTitle } from "@/lib/constants";
+import { formatBRL, formatDate, formatDateTime, formatQty, splitItemName } from "@/lib/format";
 import { checkUndoReceiveWindow } from "@/lib/purchase-undo";
+import { mensagemDeErro } from "@/lib/run-action";
 import {
   getPurchaseFn,
   listPurchasesFn,
   receivePurchaseFn,
-  savePurchaseFn,
-  searchPosFn,
   undoReceivePurchaseFn,
 } from "@/lib/server/catalog";
 
@@ -44,18 +42,13 @@ function ComprasPage() {
    * saldo do produto e a divida com o fornecedor. `recebendoId` guarda o
    * pedido especifico para nao travar a linha inteira da tabela.
    */
-  const [salvandoPedido, setSalvandoPedido] = useState(false);
   const [recebendoId, setRecebendoId] = useState<number | null>(null);
   const [desfazendoId, setDesfazendoId] = useState<number | null>(null);
   const [confirmReceive, setConfirmReceive] = useState<number | null>(null);
   const [confirmUndo, setConfirmUndo] = useState<number | null>(null);
-  const [supplier, setSupplier] = useState<PickedSupplier | null>(null);
-  const [status, setStatus] = useState("pedido");
-  const [freight, setFreight] = useState("0");
-  const [q, setQ] = useState("");
-  const [items, setItems] = useState<
-    { variantId: number; productId: number; description: string; quantity: number; unitCost: number }[]
-  >([]);
+  /** Pedido aberto para editar. `vez` recomeca o formulario com os dados novos a cada abertura. */
+  const [edicao, setEdicao] = useState<{ vez: number; pedido: PurchaseDetail } | null>(null);
+  const [editando, setEditando] = useState(false);
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
   const [listQ, setListQ] = useState("");
@@ -116,7 +109,7 @@ function ComprasPage() {
       void qc.invalidateQueries({ queryKey: ["ap"] });
       void qc.invalidateQueries({ queryKey: ["suppliers"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     } finally {
       setRecebendoId(null);
     }
@@ -134,7 +127,7 @@ function ComprasPage() {
       void qc.invalidateQueries({ queryKey: ["ap"] });
       void qc.invalidateQueries({ queryKey: ["suppliers"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha");
+      toast.error(mensagemDeErro(e));
     } finally {
       setDesfazendoId(null);
     }
@@ -142,11 +135,17 @@ function ComprasPage() {
 
   const p = detail.data?.purchase;
 
+  function editar(pedido: PurchaseDetail) {
+    setEdicao((e) => ({ vez: (e?.vez ?? 0) + 1, pedido }));
+    setDetailId(null);
+    setEditando(true);
+  }
+
   return (
     <div>
       <PageHeader
         title="Compras"
-        subtitle="Pedidos, recebimento e atualização automática de estoque e custo."
+        description="Pedidos, recebimento e atualização automática de estoque e custo."
         actions={<Button onClick={() => setOpen(true)}>Novo pedido</Button>}
       />
       {kpis ? (
@@ -167,20 +166,21 @@ function ComprasPage() {
           <TabsTrigger value="sugestao">Sugestão de compra</TabsTrigger>
         </TabsList>
         <TabsContent value="pedidos">
-      <Input
-        className="mb-block max-w-sm"
-        placeholder="Nº do pedido ou fornecedor"
-        aria-label="Buscar pedido de compra por número ou fornecedor"
-        value={listQ}
-        onChange={(e) => {
-          setListQ(e.target.value);
-          setPage(0);
-        }}
-      />
+      <Toolbar>
+        <SearchField
+          label="Buscar pedido de compra por número ou fornecedor"
+          placeholder="Nº do pedido ou fornecedor"
+          value={listQ}
+          onChange={(v) => {
+            setListQ(v);
+            setPage(0);
+          }}
+        />
+      </Toolbar>
       {!purchases.length ? (
         <EmptyState
           icon={listTermo ? undefined : Truck}
-          title={listTermo ? `Nenhum pedido encontrado para “${listTermo}”.` : "Nenhum pedido de compra."}
+          title={listTermo ? `Nenhum pedido encontrado para “${listTermo}”` : "Nenhum pedido de compra"}
           description={listTermo ? undefined : "Crie o primeiro pedido para abastecer o estoque."}
           action={listTermo ? undefined : <Button onClick={() => setOpen(true)}>Novo pedido</Button>}
         />
@@ -194,7 +194,7 @@ function ComprasPage() {
               <Th sortKey="status" sort={sort} onSort={onSort}>Status</Th>
               <Th className="col-num" sortKey="total" sort={sort} onSort={onSort}>Total</Th>
               <Th sortKey="expected" sort={sort} onSort={onSort}>Previsão</Th>
-              <Th></Th>
+              <ThActions />
             </tr>
           }
         >
@@ -213,7 +213,7 @@ function ComprasPage() {
               </Td>
               <Td className="tabular col-num">{formatBRL(row.total)}</Td>
               <Td>{formatDate(row.expectedAt)}</Td>
-              <Td>
+              <TdActions>
                 {row.status !== "recebido" && row.status !== "cancelado" ? (
                   <Button
                     size="sm"
@@ -227,7 +227,7 @@ function ComprasPage() {
                     {recebendoId === row.id ? "Recebendo…" : "Receber"}
                   </Button>
                 ) : null}
-              </Td>
+              </TdActions>
             </tr>
           ))}
         </DataTable>
@@ -236,126 +236,20 @@ function ComprasPage() {
       )}
         </TabsContent>
         <TabsContent value="sugestao">
-          <PurchaseSuggestionPanel storeId={storeId ?? null} />
+          <PurchaseSuggestionPanel storeId={storeId ?? null} onCreated={setDetailId} />
         </TabsContent>
       </Tabs>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Pedido de compra</DialogTitle>
-          </DialogHeader>
-          <Field label="Fornecedor">
-            <SupplierPicker placeholder="Sem fornecedor — digite para buscar" value={supplier} onChange={setSupplier} />
-          </Field>
-          <Field label="Status" className="mt-block">
-            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-              {PURCHASE_STATUS.filter((s) => s !== "recebido").map((s) => (
-                <option key={s} value={s}>
-                  {PURCHASE_STATUS_LABELS[s]}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Frete" className="mt-block">
-            {/* type="number": em texto livre, "1.500" (mil e quinhentos,
-                sem centavos) virava 1.5 no Number() do save -- silencioso,
-                nao e NaN, entao nao cai no erro que o servidor ja pega
-                (parsePurchaseExtra so rejeita nao-finito/negativo, e o
-                dano acontece ANTES, no Number() do cliente). */}
-            <Input type="number" step="0.01" min="0" value={freight} onChange={(e) => setFreight(e.target.value)} />
-          </Field>
-          <Field label="Adicionar produto" className="mt-block">
-            <Input
-              placeholder="Buscar e Enter"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={async (e) => {
-                if (e.key !== "Enter" || !storeId || !q.trim()) return;
-                const hits = await searchPosFn({ data: { q, storeId } });
-                if (!hits[0]) return toast.error("Produto não encontrado.");
-                const h = hits[0];
-                setItems((prev) => [
-                  ...prev,
-                  {
-                    variantId: h.variantId,
-                    productId: h.productId,
-                    description: h.label,
-                    quantity: 1,
-                    unitCost: h.cost,
-                  },
-                ]);
-                setQ("");
-              }}
-            />
-          </Field>
-          <div className="mt-2 space-y-1 text-sm">
-            {items.map((i, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 flex-1 truncate">{i.description}</span>
-                <Input
-                  className="h-8 w-16"
-                  type="number"
-                  min={1}
-                  value={i.quantity}
-                  onChange={(e) => {
-                    const quantity = Math.max(1, Number(e.target.value) || 1);
-                    setItems((prev) => prev.map((x, j) => (j === idx ? { ...x, quantity } : x)));
-                  }}
-                />
-                <Input
-                  className="h-8 w-24"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={i.unitCost}
-                  onChange={(e) => {
-                    // type="number", igual a Quantidade ao lado: sem isto,
-                    // "1.500" (custo unitario de mil e quinhentos reais)
-                    // virava 1.5 -- corrompe o total do pedido E o custo do
-                    // produto quando o pedido e recebido, sem erro nenhum.
-                    const unitCost = Number(e.target.value) || 0;
-                    setItems((prev) => prev.map((x, j) => (j === idx ? { ...x, unitCost } : x)));
-                  }}
-                />
-                <span className="w-20 text-right tabular">{formatBRL(i.unitCost * i.quantity)}</span>
-              </div>
-            ))}
-          </div>
-          <DialogFooter>
-          <Button
-            disabled={salvandoPedido}
-            onClick={async () => {
-              if (!storeId) return toast.error("Selecione a loja.");
-              if (!items.length) return toast.error("Inclua itens.");
-              if (salvandoPedido) return;
-              setSalvandoPedido(true);
-              try {
-                await savePurchaseFn({
-                  data: {
-                    storeId,
-                    supplierId: supplier?.id ?? null,
-                    status,
-                    freight: Number(freight),
-                    items,
-                  },
-                });
-                toast.success("Pedido salvo.");
-                setOpen(false);
-                setItems([]);
-                void qc.invalidateQueries({ queryKey: ["purchases"] });
-              } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Falha");
-              } finally {
-                setSalvandoPedido(false);
-              }
-            }}
-          >
-            {salvandoPedido ? "Salvando…" : "Salvar pedido"}
-          </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PurchaseDialog open={open} onOpenChange={setOpen} storeId={storeId ?? null} />
+      {edicao ? (
+        <PurchaseDialog
+          key={edicao.vez}
+          open={editando}
+          onOpenChange={setEditando}
+          storeId={storeId ?? null}
+          edit={edicao.pedido}
+        />
+      ) : null}
 
       <Dialog
         open={detailId != null}
@@ -368,7 +262,7 @@ function ComprasPage() {
             <DialogTitle>{p ? `Pedido nº ${p.number}` : "Pedido"}</DialogTitle>
           </DialogHeader>
           {!p ? (
-            <p className="text-sm text-muted-foreground">Carregando…</p>
+            <PanelSkeleton rows={4} />
           ) : (
             <div className="space-y-block text-sm">
               <p className="text-muted-foreground">
@@ -378,15 +272,30 @@ function ComprasPage() {
               <Badge variant={statusBadgeVariant(p.status)}>
                 {PURCHASE_STATUS_LABELS[p.status] ?? p.status}
               </Badge>
+              {p.expectedAt && p.status !== "recebido" ? (
+                <p className="text-muted-foreground">Previsão de entrega: {formatDate(p.expectedAt)}</p>
+              ) : null}
+              {p.notes ? <p className="text-muted-foreground">{p.notes}</p> : null}
+              {/* Quantidade separada do nome: "Calça · Azul · 38 · 10" nao dizia
+                  se 38 era tamanho ou quantidade. */}
               <ul className="divide-y divide-border">
-                {(detail.data?.items ?? []).map((i) => (
-                  <li key={i.id} className="flex justify-between py-2">
-                    <span>
-                      {i.description} · {formatQty(i.quantity)}
-                    </span>
-                    <span className="tabular">{formatBRL(i.total)}</span>
-                  </li>
-                ))}
+                {(detail.data?.items ?? []).map((i) => {
+                  const { name, variant } = splitItemName(i.description);
+                  return (
+                    <li key={i.id} className="flex items-start justify-between gap-4 py-2">
+                      <span className="min-w-0">
+                        <span className="block font-medium">{name}</span>
+                        {variant ? <span className="block text-xs text-muted-foreground">{variant}</span> : null}
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="tabular block">{formatBRL(i.total)}</span>
+                        <span className="tabular block text-xs text-muted-foreground">
+                          {formatQty(i.quantity)} × {formatBRL(i.unitCost)}
+                        </span>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
               <div className="space-y-1 border-t border-border pt-2">
                 <div className="flex justify-between">
@@ -412,6 +321,9 @@ function ComprasPage() {
               </div>
               {p.status !== "recebido" && p.status !== "cancelado" ? (
                 <DialogFooter>
+                  <Button variant="outline" disabled={recebendoId === p.id} onClick={() => editar(detail.data!)}>
+                    Editar
+                  </Button>
                   <Button disabled={recebendoId === p.id} onClick={() => setConfirmReceive(p.id)}>
                     {recebendoId === p.id ? "Recebendo…" : "Receber pedido"}
                   </Button>

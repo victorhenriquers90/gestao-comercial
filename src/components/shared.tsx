@@ -4,12 +4,18 @@ import {
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
+  ChevronRight,
   Inbox,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { formatPct } from "@/lib/format";
 import { pageRangeLabel, type SortDir } from "@/lib/paging";
+import { SEM_PERMISSAO } from "@/lib/permissions";
+import { mensagemDeErro } from "@/lib/run-action";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -20,50 +26,46 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
-import { Card } from "./ui/card";
 import { Skeleton } from "./ui/card";
 
+/**
+ * Cabecalho de pagina: titulo SEMPRE na primeira linha, descricao embaixo em
+ * frase normal. A descricao ja ficou acima do titulo, em maiuscula: o olho lia
+ * "PAGAR, RECEBER, DESPESAS..." antes do nome da tela, e o titulo aparecia em
+ * tres alturas diferentes conforme a pagina (90, 116 e 134px).
+ */
 export function PageHeader({
   title,
   description,
-  subtitle,
   actions,
 }: {
   title: string;
-  /** Kicker curto (vira `ed-label`, maiúsculo) ACIMA do título -- uma
-   * lista de 3-5 palavras ("Empresa, lojas, equipe..."), não frase. */
   description?: string;
-  /** Frase normal, com verbo, ABAIXO do título -- pro caso (metas.tsx,
-   * promocoes.tsx, compras.tsx) em que `description` virava uma frase
-   * inteira espremida em maiúsculo de 11px. Mesmo tratamento do
-   * subtítulo do login (tamanho/cor), não uma convenção nova. */
-  subtitle?: string;
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-      {/* max-w-md: sem teto, uma descrição longa (Promoções, Metas) ficava
-          numa linha só, ocupando quase toda a largura do cabeçalho -- o
-          flex-wrap do container então empurrava o botão de ação pra uma
-          linha abaixo do título, mesmo quando sobrava espaço real que só
-          não era usado porque o texto não quebrava. Com o teto, o texto
-          quebra em 2+ linhas e o botão continua ao lado do título.
-          max-w-xl (576px) não bastou: testado ao vivo contra a largura real
-          do conteúdo (~678px nesta sessão), sobrava só 677-576=101px pro
-          botão -- menos que a largura de "Nova promoção" (129px). md
-          (448px) deixa folga de verdade, confirmado contra o mesmo caso. */}
-      <div className="min-w-0 max-w-md">
-        {description ? <p className="ed-label mb-2">{description}</p> : null}
-        <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground">
-          {title}
-        </h1>
-        {subtitle ? <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{subtitle}</p> : null}
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      {/* basis-80 + flex-1: a descricao longa quebra em duas linhas em vez de
+          empurrar o botao de acao para baixo do titulo. */}
+      <div className="min-w-0 flex-1 basis-80">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+        {description ? (
+          <p className="mt-0.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
+        ) : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>select]:min-w-0 max-sm:[&>select]:flex-1 max-sm:[&>select]:basis-36">
+          {actions}
+        </div>
+      ) : null}
     </div>
   );
 }
 
+/**
+ * Estado vazio: a mesma caixa que a tabela ocuparia, com o texto no centro.
+ * Dentro de um cartao (`data-slot="card"`) perde a propria moldura.
+ */
 export function EmptyState({
   title,
   description,
@@ -76,87 +78,121 @@ export function EmptyState({
   icon?: LucideIcon;
 }) {
   return (
-    <div className="enter-fade flex flex-col items-start justify-center gap-3 border-y border-border py-16">
-      <span className="grid size-10 place-items-center rounded-full bg-muted text-muted-foreground">
-        <Icon className="size-4" />
+    <div className="enter-fade flex flex-col items-center justify-center rounded-xl border border-border bg-card px-6 py-14 text-center shadow-soft in-data-[slot=card]:border-0 in-data-[slot=card]:bg-transparent in-data-[slot=card]:py-10 in-data-[slot=card]:shadow-none">
+      <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+        <Icon className="size-5" aria-hidden />
       </span>
-      <div>
-        <p className="font-display text-xl font-semibold tracking-tight">{title}</p>
-        {description ? (
-          <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-            {description}
-          </p>
-        ) : null}
-      </div>
-      {action}
+      <p className="mt-4 text-base font-semibold text-balance">{title}</p>
+      {description ? (
+        <p className="mt-1 max-w-md text-sm leading-relaxed text-pretty text-muted-foreground">{description}</p>
+      ) : null}
+      {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
 }
 
+/** "R$ 1.032,00" com o "R$" menor e mais claro: o olho cai direto no numero. */
+export function MoneyText({ value }: { value: string }) {
+  const m = /^(-?)(R\$)\s*(.+)$/.exec(value);
+  if (!m) return value;
+  return (
+    <>
+      {m[1]}
+      <span className="money-unit">{m[2]}&nbsp;</span>
+      {m[3]}
+    </>
+  );
+}
+
+const ZERO = /^-?(R\$\s*)?0(,0+)?%?$/;
+
+/**
+ * Celula da faixa de indicadores (`.kpi-grid`, em styles.css, e o cartao).
+ *
+ * `tone` so aparece quando ha o que fazer: aviso e perigo pintam o numero e
+ * ganham icone; "R$ 0,00" nunca acende. "success" existe para quem chama dizer
+ * que o numero e bom, mas nao pinta nada: com metade da faixa verde, o
+ * vermelho que importa deixava de chamar atencao.
+ *
+ * O numero pode levar ao que ele conta: `to` abre a tela, `onClick` filtra a
+ * lista de baixo (`active` = filtro ligado). A area clicavel e a celula toda.
+ */
 export function KpiCard({
   label,
   value,
   hint,
   trend,
   tone = "default",
+  to,
+  search,
+  onClick,
+  active,
 }: {
   label: string;
   value: string;
   hint?: string;
   trend?: { value: number; label: string };
   tone?: "default" | "success" | "warning" | "danger";
+  to?: string;
+  search?: Record<string, unknown>;
+  onClick?: () => void;
+  active?: boolean;
 }) {
-  const toneClass =
-    tone === "success"
-      ? "text-success"
-      : tone === "warning"
-        ? "text-warning"
-        : tone === "danger"
-          ? "text-destructive"
-          : "text-foreground";
-  const up = (trend?.value ?? 0) >= 0;
-  const toneCardClass =
-    tone === "success"
-      ? "kpi-card-success"
-      : tone === "warning"
-        ? "kpi-card-warning"
-        : tone === "danger"
-          ? "kpi-card-danger"
-          : "";
+  const alerta = (tone === "warning" || tone === "danger") && !ZERO.test(value);
+  const variacao = trend ? Math.round(trend.value * 10) / 10 : 0;
   return (
-    <Card className={cn("kpi-card min-w-0", toneCardClass)}>
-      <p className="ed-label">{label}</p>
-      <p className={cn("kpi-value font-display font-semibold tabular", toneClass)}>
-        {value}
+    <div
+      className={cn(
+        "kpi-card",
+        alerta && (tone === "danger" ? "kpi-card-danger" : "kpi-card-warning"),
+        active && "is-active",
+      )}
+    >
+      <p className="kpi-label">
+        {to ? (
+          <Link to={to} search={(search ?? {}) as never} className="kpi-link truncate" title={label}>
+            {label}
+          </Link>
+        ) : onClick ? (
+          <button type="button" onClick={onClick} aria-pressed={active ?? false} className="kpi-link truncate" title={label}>
+            {label}
+          </button>
+        ) : (
+          <span className="truncate" title={label}>
+            {label}
+          </span>
+        )}
+        {alerta ? <TriangleAlert className="size-3.5 shrink-0" aria-hidden /> : null}
+        {to || onClick ? <ChevronRight className="kpi-go size-3.5 shrink-0" aria-hidden /> : null}
       </p>
-      {/*
-        Sem linha reservada quando nao ha `hint` nem `trend`.
-
-        Antes cada KpiCard imprimia dois paragrafos com espaco nao-separavel
-        so para manter os cartoes alinhados -- mas `.kpi-card` ja usa
-        `grid-template-rows: subgrid`, que alinha as linhas ENTRE os cartoes
-        por conta propria. Os espacadores eram redundantes.
-
-        Medido no navegador com o CSS compilado: o cartao cai de 126px para
-        110px e o topo do valor continua identico entre os cartoes da mesma
-        faixa (150/150 e 276/276 antes e depois). Sao 16px por cartao --
-        numa faixa de 8 KPIs, 32px de vazio empurrando o conteudo pra baixo,
-        em toda tela que tem KPI.
-      */}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-      {trend ? (
-        <p
-          className={cn(
-            "inline-flex items-center gap-1 text-xs tabular",
-            up ? "text-success" : "text-destructive",
-          )}
-        >
-          {up ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
-          {up ? "+" : ""}
-          {formatPct(trend.value)} {trend.label}
+      <p className="kpi-value" data-len={value.length >= 15 ? "l" : value.length >= 13 ? "m" : undefined}>
+        <MoneyText value={value} />
+      </p>
+      {/* Sem linha reservada quando nao ha rodape: o subgrid ja alinha as
+          celulas da mesma faixa. */}
+      {hint || trend ? (
+        <p className="kpi-foot flex flex-wrap items-center gap-x-1.5">
+          {trend ? (
+            <>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-0.5 font-medium",
+                  variacao > 0 && "text-success",
+                  variacao < 0 && "text-destructive",
+                )}
+              >
+                {variacao > 0 ? <ArrowUpRight className="size-3.5" aria-hidden /> : null}
+                {variacao < 0 ? <ArrowDownRight className="size-3.5" aria-hidden /> : null}
+                {variacao > 0 ? "+" : ""}
+                {formatPct(variacao)}
+              </span>
+              <span>{trend.label}</span>
+            </>
+          ) : null}
+          {hint ? <span>{hint}</span> : null}
         </p>
       ) : null}
-    </Card>
+    </div>
   );
 }
 
@@ -188,8 +224,8 @@ export function Stat({
     return (
       <div className={cn("flex items-baseline justify-between", className)}>
         <span className="ed-label">{label}</span>
-        <span className={cn("tabular font-display font-semibold", size === "xl" ? "text-2xl" : "text-xl")}>
-          {value}
+        <span className={cn("font-semibold tracking-tight", size === "xl" ? "text-2xl" : "text-xl")}>
+          <MoneyText value={value} />
         </span>
       </div>
     );
@@ -197,13 +233,8 @@ export function Stat({
   return (
     <div className={className}>
       <p className="ed-label">{label}</p>
-      <p
-        className={cn(
-          "tabular font-display font-semibold",
-          size === "xl" ? "mt-1 text-2xl" : "mt-0.5 text-xl",
-        )}
-      >
-        {value}
+      <p className={cn("mt-0.5 font-semibold tracking-tight", size === "xl" ? "text-2xl" : "text-xl")}>
+        <MoneyText value={value} />
       </p>
     </div>
   );
@@ -249,7 +280,7 @@ export function clickableRow<T extends HTMLElement = HTMLElement>(onClick: () =>
 
 export function TableWrap({ children }: { children: ReactNode }) {
   return (
-    // `max-h-[36rem] overflow-auto`, nao so `overflow-x-auto`: item 175
+    // Altura maxima (`.table-box`) + `overflow-auto`, nao so `overflow-x-auto`: item 175
     // do HANDOFF provou (repro isolado, fora da pagina) que `overflow-x:
     // auto` sozinho sequestra o `sticky top-0` do cabecalho pros DOIS
     // eixos, nao so o horizontal -- nao tem como ter "rolagem horizontal
@@ -258,11 +289,10 @@ export function TableWrap({ children }: { children: ReactNode }) {
     // caixa de rolagem PROPRIA (as duas direcoes) com altura maxima, e o
     // cabecalho gruda DENTRO dela -- so entao sticky faz sentido (o
     // scroll que ele vigia e o da propria caixa, nao mais o da pagina).
-    // Tabela curta (cabe nos 36rem) nao muda nada -- max-height so pesa
-    // quando o conteudo passa do teto, visual identico a antes. So pesa
-    // em listas longas, que e justamente onde perder o cabecalho rolando
-    // doia de verdade.
-    <div className="enter-fade max-h-[36rem] overflow-auto border-y border-border bg-card">
+    // Tabela curta nao muda nada -- a altura maxima so pesa em lista longa,
+    // que e justamente onde perder o cabecalho rolando doia de verdade.
+    // Dentro de cartao ou dialogo perde a sombra: a moldura ja existe.
+    <div className="table-box enter-fade overflow-auto rounded-xl border border-border bg-card shadow-soft in-data-[slot=card]:rounded-lg in-data-[slot=card]:shadow-none in-[[role=dialog]]:rounded-lg in-[[role=dialog]]:shadow-none">
       {children}
     </div>
   );
@@ -289,7 +319,7 @@ export function DataTable({ headers, children }: { headers: ReactNode; children:
           Opaco tambem e melhor de ler: cabecalho fixo translucido por cima
           de linhas rolando embaixo embaralha os dois.
         */}
-        <thead className="sticky top-0 z-10 border-b border-border bg-muted">{headers}</thead>
+        <thead className="sticky top-0 z-10 shadow-[inset_0_-1px_0_var(--color-border)]">{headers}</thead>
         <tbody>{children}</tbody>
       </table>
     </TableWrap>
@@ -318,6 +348,9 @@ export function toggleSort<K extends string>(current: SortState<K>, key: K): Sor
   if (current.key !== key) return { key, dir: "asc" };
   return { key, dir: current.dir === "asc" ? "desc" : "asc" };
 }
+
+/** Respiro lateral das celulas; as pontas ganham mais, por causa do canto arredondado da caixa. */
+const CELL = "px-3 first:pl-4 last:pr-4 @[80rem]/main:px-4 @[80rem]/main:first:pl-5 @[80rem]/main:last:pr-5";
 
 /**
  * Cabeçalho de coluna. Sem `sortKey`/`sort`/`onSort` continua uma `<th>`
@@ -349,19 +382,20 @@ export function Th<K extends string>({
   onSort?: (key: K) => void;
 }) {
   if (sortKey == null || onSort == null) {
-    return <th className={cn("ed-label px-3 py-3 @[80rem]/main:px-4", className)}>{children}</th>;
+    return <th className={cn(CELL, "ed-label py-2.5", className)}>{children}</th>;
   }
   const active = sort?.key === sortKey;
   return (
-    <th className={cn("ed-label px-3 py-3 @[80rem]/main:px-4", className)}>
+    <th
+      className={cn(CELL, "ed-label py-2.5", className)}
+      aria-sort={active ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}
+    >
       <button
         type="button"
-        // uppercase + tracking: um <button> nao herda text-transform nem
-        // letter-spacing do .ed-label no <th> por padrao (o reset do
-        // Tailwind cobre font/color/line-height, nao esses dois) -- sem
-        // isto o cabecalho ordenavel ficava em minusculo, destoando dos
-        // outros cabecalhos da mesma tabela. Visto ao vivo em producao.
-        className="inline-flex items-center gap-1 uppercase tracking-[0.14em] hover:text-foreground"
+        className={cn(
+          "-mx-1 inline-flex items-center gap-1 rounded-xs px-1 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
+          active && "text-foreground",
+        )}
         onClick={() => onSort(sortKey)}
         aria-label={`Ordenar por ${typeof children === "string" ? children : "esta coluna"}`}
       >
@@ -373,7 +407,7 @@ export function Th<K extends string>({
             <ArrowDown className="size-3" />
           )
         ) : (
-          <ArrowUpDown className="size-3 opacity-30" />
+          <ArrowUpDown className="size-3 opacity-45" />
         )}
       </button>
     </th>
@@ -381,14 +415,56 @@ export function Th<K extends string>({
 }
 
 export function Td({ children, className }: { children?: ReactNode; className?: string }) {
-  return <td className={cn("px-3 py-3 align-middle @[80rem]/main:px-4", className)}>{children}</td>;
+  return <td className={cn(CELL, "py-2.5 align-middle", className)}>{children}</td>;
 }
 
-export function QueryError({ error, fallback }: { error: unknown; fallback: string }) {
+/** Cabecalho da coluna de botoes: sem texto na tela, com nome no leitor de tela. */
+export function ThActions() {
   return (
-    <p className="rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-      {error instanceof Error ? error.message : fallback}
-    </p>
+    <Th className="w-px">
+      <span className="sr-only">Ações</span>
+    </Th>
+  );
+}
+
+/**
+ * Celula de botoes: encostada na borda direita e numa linha so. A acao
+ * principal vem por ULTIMO, como no rodape dos dialogos -- assim ela cai no
+ * mesmo lugar tenha a linha um botao ou tres.
+ */
+export function TdActions({ children }: { children?: ReactNode }) {
+  return (
+    <Td className="td-actions w-px">
+      <div className="flex items-center justify-end gap-1 whitespace-nowrap">{children}</div>
+    </Td>
+  );
+}
+
+/** Consulta que falhou, com a causa em portugues e a saida: repetir so o que deu erro. */
+export function QueryError({ error, fallback }: { error: unknown; fallback: string }) {
+  const qc = useQueryClient();
+  const [tentando, setTentando] = useState(false);
+  const semPermissao = error instanceof Error && error.message === SEM_PERMISSAO;
+  async function repetir() {
+    setTentando(true);
+    try {
+      await qc.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" });
+    } finally {
+      setTentando(false);
+    }
+  }
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+    >
+      <p>{mensagemDeErro(error, fallback)}</p>
+      {semPermissao ? null : (
+        <Button variant="outline" size="sm" disabled={tentando} onClick={() => void repetir()}>
+          {tentando ? "Tentando…" : "Tentar de novo"}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -435,29 +511,45 @@ export function Pager({
   );
 }
 
+/** Mesmas caixas da tela pronta (cabecalho, faixa de indicadores, tabela), para nada pular quando os dados chegam. */
 export function PageSkeleton({ cards = 4 }: { cards?: number }) {
   return (
-    <div className="space-y-5">
-      <Skeleton className="h-8 w-48" />
-      <div className="kpi-grid">
-        {/*
-          Mesma forma do KpiCard de verdade -- cartao elevado (rounded-xl/
-          border/shadow-soft, ver Card em kpi-card em styles.css), nao mais
-          chapado com filete embaixo. Igualar aqui evita o "pulo" de forma
-          que motivou este comentario originalmente: o esqueleto precisa ser
-          a MESMA caixa que o conteudo real vira, nao uma aproximacao.
-        */}
-        {Array.from({ length: cards }).map((_, i) => (
-          <div
-            key={i}
-            className="kpi-card min-w-0 rounded-xl border border-border bg-card shadow-soft"
-          >
-            <Skeleton className="h-3 w-16" />
-            <Skeleton className="mt-2.5 h-7 w-24" />
-          </div>
-        ))}
+    <div aria-busy="true">
+      <div className="mb-5">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="mt-1.5 h-4 w-72 max-w-full" />
       </div>
-      <Skeleton className="h-80 rounded-xl" />
+      <KpiSkeleton cards={cards} />
+      <Skeleton className="mt-5 h-80 rounded-xl" />
+    </div>
+  );
+}
+
+/**
+ * Carga de um pedaco da tela (painel, dialogo): linhas no lugar do conteudo.
+ * Com uma linha de "Carregando…" o dialogo abria como uma tira e saltava para
+ * o tamanho certo em seguida.
+ */
+export function PanelSkeleton({ rows = 5, className }: { rows?: number; className?: string }) {
+  return (
+    <div role="status" className={cn("space-y-2", className)}>
+      <span className="sr-only">Carregando…</span>
+      {Array.from({ length: rows }).map((_, i) => (
+        <Skeleton key={i} className="h-10 rounded-md" />
+      ))}
+    </div>
+  );
+}
+
+export function KpiSkeleton({ cards = 4, className }: { cards?: number; className?: string }) {
+  return (
+    <div className={cn("kpi-grid", className)}>
+      {Array.from({ length: cards }).map((_, i) => (
+        <div key={i} className="kpi-card">
+          <Skeleton className="my-0.5 h-3.5 w-20" />
+          <Skeleton className="mt-1.5 h-6 w-28 max-w-full" />
+        </div>
+      ))}
     </div>
   );
 }

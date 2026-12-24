@@ -27,10 +27,13 @@ import type { CommissionSlipData } from "@/components/commission-slip";
 import {
   assertOwned,
   assertStore,
+  assertRecordStore,
   assertStoreOptional,
   audit,
   auditUpdate,
+  boundStoreId,
   requireTenant,
+  scopeStore,
   type Tenant,
 } from "./context";
 import { taxForSeller, taxInsert } from "./commission";
@@ -66,7 +69,6 @@ export const listPayablesFn = createServerFn({ method: "POST" })
   .validator(
     (d: {
       storeId?: number;
-      status?: string;
       q?: string;
       sort?: string;
       dir?: string;
@@ -81,15 +83,13 @@ export const listPayablesFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.read");
+    const storeId = scopeStore(tenant, data.storeId);
     const termo = data.q?.trim();
     // Sem busca nem paginacao antes: uma despesa recorrente (aluguel,
     // fornecedor fixo) sozinha ja passa de 100 lancamentos em menos de um
     // ano, mesmo teto silencioso do item 63/77 (ver listExpensesFn acima) --
     // so que aqui ninguem tinha notado ainda porque a lista nunca tinha
-    // ficado grande o bastante no piloto. `status` continua filtrado em JS
-    // (accountStatus calcula "vencido" por linha, nao da pra repetir isso
-    // no SQL sem arriscar descasar da mesma logica) -- so busca e paginacao
-    // viram SQL.
+    // ficado grande o bastante no piloto.
     const rows = await sql.query<Row>(
       `select count(*) over() as row_count, ap.*, s.legal_name as supplier_name,
               ls.amount as last_settlement_amount, ls.method as last_settlement_method
@@ -108,15 +108,14 @@ export const listPayablesFn = createServerFn({ method: "POST" })
         limit $4 offset $5`,
       [
         tenant.companyId,
-        data.storeId ?? null,
+        storeId,
         termo ? `%${termo}%` : null,
         data.page.limit,
         data.page.offset,
       ],
     );
     const total = rows.length ? num(rows[0]!.row_count) : 0;
-    const items = rows
-      .map((r) => {
+    const items = rows.map((r) => {
         const { row_count: _rc, ...rest } = r;
         return {
           ...rest,
@@ -129,8 +128,7 @@ export const listPayablesFn = createServerFn({ method: "POST" })
             paid: r.paid_amount,
           }),
         };
-      })
-      .filter((r) => !data.status || r.status === data.status);
+      });
     // Contagem de vencidos independente da busca/paginacao -- o card
     // "Títulos vencidos" do financeiro precisa do total real da empresa,
     // nao so do que coube na pagina atual ou bateu com o termo buscado.
@@ -147,7 +145,7 @@ export const listPayablesFn = createServerFn({ method: "POST" })
           and ap.status not in ('pago', 'cancelado')
           and (ap.amount - ap.paid_amount) > 0.009
           and ap.due_date < $3::date`,
-      [tenant.companyId, data.storeId ?? null, ymdLocal()],
+      [tenant.companyId, storeId, ymdLocal()],
     );
     return { items: dump(items), total, overdueTotal: overdue_count };
   });
@@ -177,7 +175,10 @@ export const savePayableFn = createServerFn({ method: "POST" })
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.write");
     await assertOwned(sql, tenant.companyId, "suppliers", data.supplierId);
-    await assertStoreOptional(sql, tenant, data.storeId);
+    // Sem loja, o titulo de quem e preso a uma loja nasce nela: gravado como "da
+    // empresa", sumiria da propria lista de quem acabou de lancar.
+    const storeId = scopeStore(tenant, data.storeId);
+    await assertStoreOptional(sql, tenant, storeId);
     if (data.id) {
       const id = data.id;
       return sql.transaction(async (sql) => {
@@ -188,6 +189,7 @@ export const savePayableFn = createServerFn({ method: "POST" })
            for update
         `;
         if (!cur) throw new Error("Conta a pagar não encontrada.");
+        assertRecordStore(tenant, cur.store_id as number | null);
         if (cur.status !== "pendente" && cur.status !== "parcial") {
           throw new Error("Só contas em aberto podem ser editadas.");
         }
@@ -203,7 +205,7 @@ export const savePayableFn = createServerFn({ method: "POST" })
           cur.purchase_id != null &&
           (Math.abs(data.amount - num(cur.amount)) > 0.005 ||
             (data.supplierId ?? null) !== (cur.supplier_id == null ? null : num(cur.supplier_id)) ||
-            (data.storeId ?? null) !== (cur.store_id == null ? null : num(cur.store_id)))
+            storeId !== (cur.store_id == null ? null : num(cur.store_id)))
         ) {
           throw new Error(
             "Conta gerada por uma compra: só descrição, categoria e vencimento podem mudar.",
@@ -212,7 +214,7 @@ export const savePayableFn = createServerFn({ method: "POST" })
         await sql`
           update accounts_payable set description = ${data.description}, category = ${data.category},
             due_date = ${data.dueDate}, amount = ${data.amount}, supplier_id = ${data.supplierId ?? null},
-            store_id = ${data.storeId ?? null}
+            store_id = ${storeId}
           where id = ${id} and company_id = ${tenant.companyId}
         `;
         await auditUpdate(
@@ -234,7 +236,7 @@ export const savePayableFn = createServerFn({ method: "POST" })
             dueDate: data.dueDate,
             amount: data.amount,
             supplierId: data.supplierId ?? null,
-            storeId: data.storeId ?? null,
+            storeId,
           },
         );
         return { id };
@@ -245,7 +247,7 @@ export const savePayableFn = createServerFn({ method: "POST" })
         insert into accounts_payable (
           company_id, store_id, supplier_id, description, category, due_date, amount, status, user_id
         ) values (
-          ${tenant.companyId}, ${data.storeId ?? null}, ${data.supplierId ?? null}, ${data.description},
+          ${tenant.companyId}, ${storeId}, ${data.supplierId ?? null}, ${data.description},
           ${data.category}, ${data.dueDate}, ${data.amount}, 'pendente', ${tenant.userId}
         ) returning id
       `;
@@ -291,9 +293,11 @@ export const settlePayableFn = createServerFn({ method: "POST" })
         status: string;
       }>`
         select amount, paid_amount, interest, discount, store_id, description, status from accounts_payable
-         where id = ${data.id} and company_id = ${tenant.companyId} for update
+         where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
+         for update
       `;
       if (!row) throw new Error("Título não encontrado.");
+      assertRecordStore(tenant, row.store_id);
       if (row.status === "cancelado")
         throw new Error("Este título foi cancelado e não aceita baixa.");
       // Juros/desconto omitidos mantêm o que o título já tinha: uma baixa parcial
@@ -330,6 +334,7 @@ export const settlePayableFn = createServerFn({ method: "POST" })
           select id from cash_registers
            where company_id = ${tenant.companyId} and store_id = ${lojaId} and status = 'open'
            limit 1
+           for share
         `;
         if (!reg) throw new Error("Abra o caixa desta loja para pagar em dinheiro.");
         const [mov] = await sql<{ id: number }>`
@@ -381,7 +386,6 @@ export const listReceivablesFn = createServerFn({ method: "POST" })
   .validator(
     (d: {
       storeId?: number;
-      status?: string;
       q?: string;
       sort?: string;
       dir?: string;
@@ -396,6 +400,7 @@ export const listReceivablesFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.read");
+    const storeId = scopeStore(tenant, data.storeId);
     const termo = data.q?.trim();
     const rows = await sql.query<Row>(
       `select count(*) over() as row_count, ar.*, c.name as customer_name,
@@ -415,15 +420,14 @@ export const listReceivablesFn = createServerFn({ method: "POST" })
         limit $4 offset $5`,
       [
         tenant.companyId,
-        data.storeId ?? null,
+        storeId,
         termo ? `%${termo}%` : null,
         data.page.limit,
         data.page.offset,
       ],
     );
     const total = rows.length ? num(rows[0]!.row_count) : 0;
-    const items = rows
-      .map((r) => {
+    const items = rows.map((r) => {
         const { row_count: _rc, ...rest } = r;
         return {
           ...rest,
@@ -436,8 +440,7 @@ export const listReceivablesFn = createServerFn({ method: "POST" })
             received: r.received_amount,
           }),
         };
-      })
-      .filter((r) => !data.status || r.status === data.status);
+      });
     // Mesmo raciocinio do listPayablesFn: contagem de vencidos independente
     // da busca/paginacao, pro card "Títulos vencidos".
     const [{ overdue_count }] = await sql.query<{ overdue_count: number }>(
@@ -448,7 +451,7 @@ export const listReceivablesFn = createServerFn({ method: "POST" })
           and ar.status not in ('pago', 'cancelado')
           and (ar.amount - ar.received_amount) > 0.009
           and ar.due_date < $3::date`,
-      [tenant.companyId, data.storeId ?? null, ymdLocal()],
+      [tenant.companyId, storeId, ymdLocal()],
     );
     return { items: dump(items), total, overdueTotal: overdue_count };
   });
@@ -476,7 +479,10 @@ export const saveReceivableFn = createServerFn({ method: "POST" })
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.write");
     await assertOwned(sql, tenant.companyId, "customers", data.customerId);
-    await assertStoreOptional(sql, tenant, data.storeId);
+    // Sem loja, o titulo de quem e preso a uma loja nasce nela: gravado como "da
+    // empresa", sumiria da propria lista de quem acabou de lancar.
+    const storeId = scopeStore(tenant, data.storeId);
+    await assertStoreOptional(sql, tenant, storeId);
     if (data.id) {
       const id = data.id;
       return sql.transaction(async (sql) => {
@@ -487,6 +493,7 @@ export const saveReceivableFn = createServerFn({ method: "POST" })
            for update
         `;
         if (!cur) throw new Error("Conta a receber não encontrada.");
+        assertRecordStore(tenant, cur.store_id as number | null);
         // Parcela de crediário/cartão nasce da venda; editar o valor aqui
         // desencontra o título da venda e da conciliação com a operadora.
         if (cur.origin !== "manual") {
@@ -500,7 +507,7 @@ export const saveReceivableFn = createServerFn({ method: "POST" })
         }
         await sql`
           update accounts_receivable set description = ${data.description}, due_date = ${data.dueDate},
-            amount = ${data.amount}, customer_id = ${data.customerId ?? null}, store_id = ${data.storeId ?? null}
+            amount = ${data.amount}, customer_id = ${data.customerId ?? null}, store_id = ${storeId}
           where id = ${id} and company_id = ${tenant.companyId}
         `;
         await auditUpdate(
@@ -520,7 +527,7 @@ export const saveReceivableFn = createServerFn({ method: "POST" })
             dueDate: data.dueDate,
             amount: data.amount,
             customerId: data.customerId ?? null,
-            storeId: data.storeId ?? null,
+            storeId,
           },
         );
         return { id };
@@ -531,7 +538,7 @@ export const saveReceivableFn = createServerFn({ method: "POST" })
         insert into accounts_receivable (
           company_id, store_id, customer_id, description, due_date, amount, status, user_id
         ) values (
-          ${tenant.companyId}, ${data.storeId ?? null}, ${data.customerId ?? null}, ${data.description},
+          ${tenant.companyId}, ${storeId}, ${data.customerId ?? null}, ${data.description},
           ${data.dueDate}, ${data.amount}, 'pendente', ${tenant.userId}
         ) returning id
       `;
@@ -574,9 +581,11 @@ export const settleReceivableFn = createServerFn({ method: "POST" })
         status: string;
       }>`
         select amount, received_amount, interest, discount, store_id, description, status from accounts_receivable
-         where id = ${data.id} and company_id = ${tenant.companyId} for update
+         where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
+         for update
       `;
       if (!row) throw new Error("Título não encontrado.");
+      assertRecordStore(tenant, row.store_id);
       if (row.status === "cancelado")
         throw new Error("Este título foi cancelado e não aceita baixa.");
       const interest = baixa.interest ?? num(row.interest);
@@ -607,6 +616,7 @@ export const settleReceivableFn = createServerFn({ method: "POST" })
           select id from cash_registers
            where company_id = ${tenant.companyId} and store_id = ${lojaId} and status = 'open'
            limit 1
+           for share
         `;
         if (!reg) throw new Error("Abra o caixa desta loja para receber em dinheiro.");
         const [mov] = await sql<{ id: number }>`
@@ -674,14 +684,15 @@ export const reverseSettlementFn = createServerFn({ method: "POST" })
     return sql.transaction(async (sql) => {
       const [t] = pagar
         ? await sql<Row>`
-            select amount, paid_amount as paid, description, status from accounts_payable
+            select amount, paid_amount as paid, description, status, store_id from accounts_payable
              where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null for update
           `
         : await sql<Row>`
-            select amount, received_amount as paid, description, status from accounts_receivable
+            select amount, received_amount as paid, description, status, store_id from accounts_receivable
              where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null for update
           `;
       if (!t) throw new Error("Título não encontrado.");
+      assertRecordStore(tenant, t.store_id as number | null);
       if (t.status === "cancelado") throw new Error("Título cancelado não tem baixa a estornar.");
       const abertas = await sql<Row>`
         select id, amount, method, cash_movement_id, prev_interest, prev_discount from account_settlements
@@ -782,6 +793,7 @@ export const cashflowFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.read");
+    const storeId = scopeStore(tenant, data.storeId);
     const inflows = await sql.query<{ method: string; total: string | number }>(
       // p.amount (nao s.total): o que entrou de verdade por forma de
       // pagamento no checkout -- devolucao nao desfaz o pagamento original,
@@ -793,7 +805,7 @@ export const cashflowFn = createServerFn({ method: "POST" })
           and s.sold_at >= $2::date and s.sold_at < ($3::date + interval '1 day')
           and ($4::int is null or s.store_id = $4)
         group by p.method`,
-      [tenant.companyId, data.from, data.to, data.storeId ?? null],
+      [tenant.companyId, data.from, data.to, storeId],
     );
     /*
       `received_amount`/`paid_amount` sao CUMULATIVOS na linha do titulo, e
@@ -817,7 +829,7 @@ export const cashflowFn = createServerFn({ method: "POST" })
         where al.company_id = $1 and al.entity = 'accounts_receivable' and al.action in ('receive', 'reverse-receive')
           and al.created_at >= $2::date and al.created_at < ($3::date + interval '1 day')
           and ($4::int is null or ar.store_id = $4)`,
-      [tenant.companyId, data.from, data.to, data.storeId ?? null],
+      [tenant.companyId, data.from, data.to, storeId],
     );
     const paid = await sql.query<{ total: string | number }>(
       `select coalesce(sum(case when al.action = 'pay' then 1 else -1 end * (al.after_data->>'amount')::numeric),0) as total
@@ -826,14 +838,14 @@ export const cashflowFn = createServerFn({ method: "POST" })
         where al.company_id = $1 and al.entity = 'accounts_payable' and al.action in ('pay', 'reverse-pay')
           and al.created_at >= $2::date and al.created_at < ($3::date + interval '1 day')
           and ($4::int is null or ap.store_id = $4)`,
-      [tenant.companyId, data.from, data.to, data.storeId ?? null],
+      [tenant.companyId, data.from, data.to, storeId],
     );
     const expenses = await sql.query<{ total: string | number }>(
       `select coalesce(sum(amount),0) as total from expenses
         where company_id = $1 and deleted_at is null
           and spent_at >= $2::date and spent_at <= $3::date
           and ($4::int is null or store_id = $4)`,
-      [tenant.companyId, data.from, data.to, data.storeId ?? null],
+      [tenant.companyId, data.from, data.to, storeId],
     );
     const cashMoves = await sql.query<{ type: string; total: string | number }>(
       `select type, coalesce(sum(amount),0) as total from cash_movements
@@ -841,8 +853,25 @@ export const cashflowFn = createServerFn({ method: "POST" })
           and ($4::int is null or store_id = $4)
           and type in ('sangria','suprimento')
         group by type`,
-      [tenant.companyId, data.from, data.to, data.storeId ?? null],
+      [tenant.companyId, data.from, data.to, storeId],
     );
+    /*
+      Dinheiro devolvido ao cliente. So de venda que AINDA conta nas entradas
+      (devolvida_parcial): a venda toda devolvida ou cancelada sai de `inflows`
+      inteira, e descontar o reembolso dela aqui tiraria o mesmo valor duas
+      vezes. Antes nao saia em lugar nenhum: R$ 50 devolvidos em especie e o
+      fluxo do dia seguia mostrando a venda cheia.
+    */
+    const [refund] = await sql.query<{ total: string | number }>(
+      `select coalesce(sum(m.amount),0) as total
+         from cash_movements m
+         join sales s on s.id = m.sale_id
+        where m.company_id = $1 and m.type = 'devolucao' and s.status = 'devolvida_parcial'
+          and m.created_at >= $2::date and m.created_at < ($3::date + interval '1 day')
+          and ($4::int is null or m.store_id = $4)`,
+      [tenant.companyId, data.from, data.to, storeId],
+    );
+    const refunds = num(refund?.total);
     /*
       Cartao (debito/credito) e crediario nao viram dinheiro no dia da venda
       -- viram um recebivel que so chega de verdade na liquidacao (cartao)
@@ -865,7 +894,7 @@ export const cashflowFn = createServerFn({ method: "POST" })
     const sangria = num(cashMoves.find((m) => m.type === "sangria")?.total);
     const suprimento = num(cashMoves.find((m) => m.type === "suprimento")?.total);
     const entries = salesIn + extraIn + suprimento;
-    const exits = out + sangria;
+    const exits = out + sangria + refunds;
     return {
       inflows: inflows.map((r) => ({ method: r.method, total: num(r.total) })),
       opening: 0,
@@ -877,6 +906,7 @@ export const cashflowFn = createServerFn({ method: "POST" })
       expenses: num(expenses[0]?.total),
       sangria,
       suprimento,
+      refunds,
     };
   });
 
@@ -1451,7 +1481,7 @@ export const listCashClosuresFn = createServerFn({ method: "POST" })
           and ($2::int is null or r.store_id = $2)
         order by r.closed_at desc nulls last
         limit 15`,
-      [tenant.companyId, data.storeId ?? null],
+      [tenant.companyId, scopeStore(tenant, data.storeId)],
     );
     return dump(
       rows.map((r) => {
@@ -1532,11 +1562,12 @@ export const explainCashDifferenceFn = createServerFn({ method: "POST" })
       throw new Error("Descreva o que aconteceu — uma palavra não explica uma diferença.");
     }
     const [reg] = await sql<Row>`
-      select id, status, difference_amount, difference_reason
+      select id, store_id, status, difference_amount, difference_reason
         from cash_registers
        where id = ${num(data.registerId)} and company_id = ${tenant.companyId}
     `;
     if (!reg) throw new Error("Fechamento não encontrado.");
+    assertRecordStore(tenant, reg.store_id as number);
     if (String(reg.status) !== "closed") throw new Error("Este caixa ainda está aberto.");
     const [ok] = await sql<{ id: number }>`
       update cash_registers
@@ -1590,6 +1621,7 @@ export const cashMoveFn = createServerFn({ method: "POST" })
         select id from cash_registers
         where company_id = ${tenant.companyId} and store_id = ${data.storeId} and status = 'open'
         order by opened_at desc limit 1
+        for share
       `;
       if (!reg) throw new Error("Abra o caixa antes de lançar sangria ou suprimento.");
       await sql`
@@ -1629,7 +1661,7 @@ export const listExpensesFn = createServerFn({ method: "POST" })
           and ($2::int is null or e.store_id = $2)
         order by e.spent_at desc
         limit $3 offset $4`,
-      [tenant.companyId, data.storeId ?? null, data.page.limit, data.page.offset],
+      [tenant.companyId, scopeStore(tenant, data.storeId), data.page.limit, data.page.offset],
     );
     const total = rows.length ? num(rows[0]!.row_count) : 0;
     return {
@@ -1668,7 +1700,8 @@ export const saveExpenseFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.write");
-    await assertStoreOptional(sql, tenant, data.storeId);
+    const storeId = scopeStore(tenant, data.storeId);
+    await assertStoreOptional(sql, tenant, storeId);
     if (!isReceiptMethod(data.method)) throw new Error("Informe como foi pago.");
     await sql.transaction(async (sql) => {
       /*
@@ -1682,17 +1715,17 @@ export const saveExpenseFn = createServerFn({ method: "POST" })
       */
       let cashMovementId: number | null = null;
       if (data.method === "dinheiro") {
-        if (!data.storeId) throw new Error("Selecione a loja para lançar a despesa em dinheiro.");
-        await assertStore(sql, tenant, data.storeId);
+        if (!storeId) throw new Error("Selecione a loja para lançar a despesa em dinheiro.");
         const [reg] = await sql<{ id: number }>`
           select id from cash_registers
-           where company_id = ${tenant.companyId} and store_id = ${data.storeId} and status = 'open'
+           where company_id = ${tenant.companyId} and store_id = ${storeId} and status = 'open'
            limit 1
+           for share
         `;
         if (!reg) throw new Error("Abra o caixa desta loja para lançar a despesa em dinheiro.");
         const [mov] = await sql<{ id: number }>`
           insert into cash_movements (company_id, store_id, register_id, user_id, type, method, amount, description)
-          values (${tenant.companyId}, ${data.storeId}, ${reg.id}, ${tenant.userId}, 'sangria_liquidacao', 'dinheiro',
+          values (${tenant.companyId}, ${storeId}, ${reg.id}, ${tenant.userId}, 'sangria_liquidacao', 'dinheiro',
                   ${data.amount}, ${`Despesa: ${data.description}`})
           returning id
         `;
@@ -1700,7 +1733,7 @@ export const saveExpenseFn = createServerFn({ method: "POST" })
       }
       const [exp] = await sql<{ id: number }>`
         insert into expenses (company_id, store_id, description, category, amount, spent_at, account_kind, user_id, method, cash_movement_id)
-        values (${tenant.companyId}, ${data.storeId ?? null}, ${data.description}, ${data.category}, ${data.amount}, ${data.spentAt}, ${data.accountKind}, ${tenant.userId}, ${data.method}, ${cashMovementId})
+        values (${tenant.companyId}, ${storeId}, ${data.description}, ${data.category}, ${data.amount}, ${data.spentAt}, ${data.accountKind}, ${tenant.userId}, ${data.method}, ${cashMovementId})
         returning id
       `;
       await audit(sql, tenant, "create", "expense", exp!.id, null, {
@@ -1743,12 +1776,13 @@ export const cancelPayableFn = createServerFn({ method: "POST" })
     assertCan(tenant.role, "finance.write");
     return sql.transaction(async (sql) => {
       const [cur] = await sql<Row>`
-        select description, amount, paid_amount, due_date, status, purchase_id
+        select description, amount, paid_amount, due_date, status, purchase_id, store_id
           from accounts_payable
          where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
          for update
       `;
       if (!cur) throw new Error("Conta a pagar não encontrada.");
+      assertRecordStore(tenant, cur.store_id as number | null);
       if (cur.status === "cancelado") throw new Error("Esta conta já foi cancelada.");
       if (cur.status === "pago" || num(cur.paid_amount) > 0.009) {
         throw new Error("Conta com pagamento registrado não pode ser cancelada.");
@@ -1781,12 +1815,13 @@ export const cancelReceivableFn = createServerFn({ method: "POST" })
     assertCan(tenant.role, "finance.write");
     return sql.transaction(async (sql) => {
       const [cur] = await sql<Row>`
-        select description, amount, received_amount, due_date, status, origin
+        select description, amount, received_amount, due_date, status, origin, store_id
           from accounts_receivable
          where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
          for update
       `;
       if (!cur) throw new Error("Conta a receber não encontrada.");
+      assertRecordStore(tenant, cur.store_id as number | null);
       if (cur.status === "cancelado") throw new Error("Esta conta já foi cancelada.");
       // Parcela de crediário/cartão nasce da venda; quem a desfaz é o cancelamento
       // ou a devolução da venda, que também acerta estoque, caixa e comissão.
@@ -1821,12 +1856,25 @@ export const cancelExpenseFn = createServerFn({ method: "POST" })
     assertCan(tenant.role, "finance.write");
     return sql.transaction(async (sql) => {
       const [cur] = await sql<Row>`
-        select description, category, amount, method, cash_movement_id
+        select description, category, amount, method, cash_movement_id, account_kind, store_id
           from expenses
          where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
          for update
       `;
       if (!cur) throw new Error("Despesa não encontrada ou já cancelada.");
+      assertRecordStore(tenant, cur.store_id as number | null);
+      // Gerada pelo pagamento de comissao (settleSellerBatch). Cancelar so a
+      // despesa deixava a comissao como paga e o dinheiro fora da gaveta, sem
+      // despesa que explicasse. `method` nulo separa da despesa lancada a mao.
+      if (
+        cur.method == null &&
+        cur.account_kind === "caixa" &&
+        /^(Comissão líquida|Retenção INSS\/IRRF\/ISS ·) /.test(String(cur.description))
+      ) {
+        throw new Error(
+          "Esta despesa veio do pagamento de uma comissão e não pode ser cancelada sozinha: a comissão continuaria como paga.",
+        );
+      }
       const amount = num(cur.amount);
       let devolvidoAoCaixa = 0;
 
@@ -1892,6 +1940,7 @@ export const listTargetsFn = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "targets.read");
+    const presa = boundStoreId(tenant);
     /*
       O realizado de cada meta vem junto, por `left join lateral`, em vez de
       uma consulta por meta.
@@ -1937,6 +1986,7 @@ export const listTargetsFn = createServerFn({ method: "GET" })
            ))
       ) r on true
       where t.company_id = ${tenant.companyId} and t.deleted_at is null
+        and (${presa}::int is null or t.store_id is null or t.store_id = ${presa})
       order by t.period_start desc
     `;
     const out: {
@@ -2011,7 +2061,7 @@ export const saveTargetFn = createServerFn({ method: "POST" })
     const periodEnd = requireIsoDate(data.periodEnd, "Fim do período");
     if (periodEnd < periodStart) throw new Error("O fim do período deve ser depois do início.");
     const bonusKind: TargetBonusKind = isTargetBonusKind(data.bonusKind ?? "none")
-      ? (data.bonusKind as TargetBonusKind)
+      ? ((data.bonusKind ?? "none") as TargetBonusKind)
       : "none";
     let bonusValue = Math.max(0, Number(data.bonusValue) || 0);
     if (bonusKind !== "none" && data.sellerId == null) {
@@ -2048,6 +2098,7 @@ export const saveTargetFn = createServerFn({ method: "POST" })
            for update
         `;
         if (!cur) throw new Error("Meta não encontrada.");
+        if (cur.store_id != null) assertRecordStore(tenant, num(cur.store_id));
         await sql`
           update targets set
             name = ${name},
@@ -2117,6 +2168,7 @@ export const deleteTargetFn = createServerFn({ method: "POST" })
          for update
       `;
       if (!cur) throw new Error("Meta não encontrada.");
+      if (cur.store_id != null) assertRecordStore(tenant, num(cur.store_id));
       await sql`
         update targets set deleted_at = now()
          where id = ${data.id} and company_id = ${tenant.companyId}
@@ -2202,6 +2254,7 @@ export const listCommissionsFn = createServerFn({ method: "POST" })
         where c.company_id = $1
           and ($2::int is null or c.seller_id = $2)
           and ($3::text is null or c.status = $3)
+          and ($6::int is null or s.store_id = $6)
         order by case when c.status = 'pendente' then 0 else 1 end,
                  ${COMMISSION_SORT_COLUMNS[data.order.sort]} ${data.order.dir} nulls last, c.id ${data.order.dir}
         limit $4 offset $5`,
@@ -2211,6 +2264,7 @@ export const listCommissionsFn = createServerFn({ method: "POST" })
         data.status ?? null,
         data.page.limit,
         data.page.offset,
+        boundStoreId(tenant),
       ],
     );
     const total = rows.length ? num(rows[0]!.row_count) : 0;
@@ -2278,7 +2332,7 @@ async function companySlipHeader(sql: Sql, companyId: number) {
  */
 async function loadPendingCommissions(
   sql: Sql,
-  companyId: number,
+  tenant: Tenant,
   sellerId?: number,
   ids?: number[],
 ): Promise<PendingCommission[]> {
@@ -2303,9 +2357,10 @@ async function loadPendingCommissions(
       where c.company_id = $1 and c.status = 'pendente'
         and ($2::int is null or c.seller_id = $2)
         and ($3::int[] is null or c.id = any($3))
+        and ($4::int is null or s.store_id = $4)
       order by c.seller_id, c.id
       for update of c`,
-    [companyId, sellerId ?? null, ids?.length ? ids : null],
+    [tenant.companyId, sellerId ?? null, ids?.length ? ids : null, boundStoreId(tenant)],
   );
   return rows.map((r) => ({
     id: num(r.id),
@@ -2418,6 +2473,7 @@ async function settleSellerBatch(
         select id from cash_registers
          where company_id = ${tenant.companyId} and store_id = ${storeId} and status = 'open'
          order by opened_at desc limit 1
+         for share
       `
     : [];
   await sql`
@@ -2501,7 +2557,7 @@ export const payCommissionFn = createServerFn({ method: "POST" })
       falha entre o update e o insert deixava comissao paga sem despesa.
     */
     return sql.transaction(async (sql) => {
-      const pending = await loadPendingCommissions(sql, tenant.companyId, undefined, [data.id]);
+      const pending = await loadPendingCommissions(sql, tenant, undefined, [data.id]);
       if (!pending.length) {
         const [row] = await sql<{ status: string }>`
           select status from commissions where id = ${data.id} and company_id = ${tenant.companyId}
@@ -2525,7 +2581,7 @@ export const payPendingCommissionsFn = createServerFn({ method: "POST" })
     // Mesma transacao+lock do payCommissionFn; aqui tambem evita pagar
     // metade dos vendedores e parar no meio.
     return sql.transaction(async (sql) => {
-      const pending = await loadPendingCommissions(sql, tenant.companyId, data.sellerId);
+      const pending = await loadPendingCommissions(sql, tenant, data.sellerId);
       if (!pending.length) throw new Error("Nenhuma comissão pendente neste filtro.");
       const header = await companySlipHeader(sql, tenant.companyId);
       const groups = new Map<number, PendingCommission[]>();

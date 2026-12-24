@@ -1,16 +1,16 @@
 import { Calculator } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
 import { CommissionSlip, type CommissionSlipData } from "@/components/commission-slip";
 import { IssRateField } from "@/components/iss-rate";
 import { TaxBreakdown } from "@/components/tax-breakdown";
+import { GatedLink } from "@/components/no-access";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { KpiCard } from "@/components/shared";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, formatRate } from "@/lib/format";
 import {
   isTaxRegime,
   TAX_REGIME_LABELS,
@@ -123,13 +123,13 @@ export function CommissionNetTab({
             <p className="mt-1">
               Informe o regime do vendedor e o valor bruto. A loja retém INSS, IRRF e ISS quando couber — o
               líquido é o que cai na conta. {TAX_TABLE_NOTE}{" "}
-              <Link
+              <GatedLink
                 to="/app/configuracoes"
-                search={{ tab: "impostos" } as never}
+                search={{ tab: "impostos" }}
                 className="text-primary hover:underline"
               >
-                Alíquota ISS da loja: {companyIssRate}%
-              </Link>
+                Alíquota ISS da loja: {formatRate(companyIssRate)}
+              </GatedLink>
             </p>
           </div>
         </div>
@@ -196,7 +196,7 @@ export function CommissionNetTab({
             allowEmpty={regime === "mei"}
             emptyLabel={regime === "mei" ? "Sem retenção (DAS)" : undefined}
             placeholder={
-              regime === "mei" ? "Vazio = DAS, sem retenção" : `Padrão da loja (${companyIssRate}%)`
+              regime === "mei" ? "Vazio = DAS, sem retenção" : `Padrão da loja (${formatRate(companyIssRate)})`
             }
             hint={regime === "mei" ? MEI_ISS_NOTE : undefined}
           />
@@ -257,7 +257,7 @@ export function CommissionNetTab({
             </Button>
           </div>
           <Dialog open={preview} onOpenChange={setPreview}>
-            <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
+            <DialogContent className="max-w-md">
               <DialogHeader>
                 <DialogTitle>Prévia do demonstrativo</DialogTitle>
               </DialogHeader>

@@ -6,7 +6,8 @@ import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
 import { NativeCheckbox } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { formatBRL } from "@/lib/format";
+import { formatBRL, formatRate } from "@/lib/format";
+import { mensagemDeErro } from "@/lib/run-action";
 import {
   clampIss,
   computeNetCommission,
@@ -39,7 +40,7 @@ export function IssPresetButtons({
 }) {
   const n = value === "" ? null : Number(value);
   const emptyText =
-    emptyLabel ?? (companyRate != null ? `Padrão da loja (${companyRate}%)` : "Padrão da loja");
+    emptyLabel ?? (companyRate != null ? `Padrão da loja (${formatRate(companyRate)})` : "Padrão da loja");
   return (
     <div className="flex flex-wrap gap-1">
       {ISS_PRESETS.map((p) => {
@@ -186,7 +187,7 @@ function SellerIssRow({
       void qc.invalidateQueries({ queryKey: ["sellers"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível salvar o ISS.");
+      toast.error(mensagemDeErro(e, "Não foi possível salvar o ISS."));
     } finally {
       setBusy(false);
     }
@@ -293,7 +294,7 @@ export function IssSettingsPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="default">{rate}% vigente</Badge>
+          <Badge variant="default">{formatRate(rate)} vigente</Badge>
           <Badge variant={issWithhold ? "success" : "warning"}>
             {issWithhold ? "Retenção ligada" : "Retenção desligada"}
           </Badge>
@@ -324,16 +325,14 @@ export function IssSettingsPanel({
         </Button>
 
         <div className="rounded-lg border border-border bg-muted/40 p-3">
-          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Prévia em R$ 1.000 de comissão
-          </p>
+          <p className="ed-label">Prévia em R$ 1.000 de comissão</p>
           <div className="mt-3 grid gap-2 text-sm">
             {(
               [
                 ["Autônomo / RPA", preview.autonomo],
                 ["PJ / Simples", preview.pj],
                 ["MEI no DAS", preview.mei],
-                [`MEI se retiver ${rate}%`, preview.meiOwn],
+                [`MEI se retiver ${formatRate(rate)}`, preview.meiOwn],
               ] as const
             ).map(([label, tax]) => (
               <div key={label} className="flex items-baseline justify-between gap-3">

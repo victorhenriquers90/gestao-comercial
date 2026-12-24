@@ -37,7 +37,7 @@ export function AlertDialogTitle({
 }: React.ComponentProps<typeof AlertDialogPrimitive.Title>) {
   return (
     <AlertDialogPrimitive.Title
-      className={cn("font-display text-lg font-medium tracking-tight", className)}
+      className={cn("font-display text-lg font-semibold tracking-tight", className)}
       {...props}
     />
   );

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -26,10 +27,14 @@ import {
   PageSkeleton,
   QueryError,
   Td,
+  TdActions,
   Th,
+  ThActions,
   toggleSort,
   type SortState,
 } from "@/components/shared";
+import { BarList } from "@/components/charts";
+import { SearchField, Toolbar } from "@/components/toolbar";
 import { type PickedSupplier, SupplierPicker } from "@/components/supplier-picker";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useSelection } from "@/hooks/use-selection";
@@ -44,7 +49,7 @@ import {
   type ReceiptMethod,
 } from "@/lib/constants";
 import { parseMoneyInput } from "@/lib/money-input";
-import { runAction } from "@/lib/run-action";
+import { mensagemDeErro, runAction } from "@/lib/run-action";
 import { CrediarioPanel } from "@/components/crediario-panel";
 import { CardSettlementPanel } from "@/components/card-settlement-panel";
 import { formatBRL, formatDate } from "@/lib/format";
@@ -339,9 +344,13 @@ function FinanceiroPage() {
       <PageHeader title="Financeiro" description="Pagar, receber, despesas e fluxo de caixa." />
       {flow.data ? (
         <div className="mb-5 kpi-grid">
-          <KpiCard label="Entradas" value={formatBRL(flow.data.entries)} tone="success" />
-          <KpiCard label="Saídas" value={formatBRL(flow.data.exits)} tone="warning" />
-          <KpiCard label="Saldo do período" value={formatBRL(flow.data.closing)} />
+          <KpiCard label="Entradas do mês" value={formatBRL(flow.data.entries)} />
+          <KpiCard label="Saídas do mês" value={formatBRL(flow.data.exits)} />
+          <KpiCard
+            label="Saldo do mês"
+            value={formatBRL(flow.data.closing)}
+            tone={flow.data.closing < 0 ? "danger" : "default"}
+          />
           <KpiCard
             label="Títulos vencidos"
             value={String(overduePay + overdueRec)}
@@ -374,37 +383,39 @@ function FinanceiroPage() {
           <TabsTrigger value="desp">Despesas</TabsTrigger>
         </TabsList>
         <TabsContent value="pagar">
-          <Button
-            className="mb-block"
-            size="sm"
-            onClick={() => {
-              setDesc("");
-              setAmount("");
-              setDue("");
-              setPaySupplier(null);
-              setCategory("Compras");
-              setOpenPay(true);
-            }}
+          <Toolbar
+            actions={
+              <Button
+                onClick={() => {
+                  setDesc("");
+                  setAmount("");
+                  setDue("");
+                  setPaySupplier(null);
+                  setCategory("Compras");
+                  setOpenPay(true);
+                }}
+              >
+                Nova conta
+              </Button>
+            }
           >
-            Nova conta
-          </Button>
-          <Input
-            className="mb-block max-w-sm"
-            placeholder="Descrição ou fornecedor"
-            aria-label="Buscar conta a pagar por descrição ou fornecedor"
-            value={payQ}
-            onChange={(e) => {
-              setPayQ(e.target.value);
-              setPayPage(0);
-            }}
-          />
+            <SearchField
+              label="Buscar conta a pagar por descrição ou fornecedor"
+              placeholder="Descrição ou fornecedor"
+              value={payQ}
+              onChange={(v) => {
+                setPayQ(v);
+                setPayPage(0);
+              }}
+            />
+          </Toolbar>
           {!payItems.length ? (
             <EmptyState
               icon={payTermo ? undefined : Wallet}
               title={
                 payTermo
-                  ? `Nenhuma conta a pagar encontrada para “${payTermo}”.`
-                  : "Nenhuma conta a pagar cadastrada."
+                  ? `Nenhuma conta a pagar encontrada para “${payTermo}”`
+                  : "Nenhuma conta a pagar cadastrada"
               }
               description={
                 payTermo
@@ -440,7 +451,7 @@ function FinanceiroPage() {
                       Valor
                     </Th>
                     <Th>Status</Th>
-                    <Th></Th>
+                    <ThActions />
                   </tr>
                 }
               >
@@ -465,81 +476,7 @@ function FinanceiroPage() {
                           {ACCOUNT_STATUS_LABELS[String(r.status)] ?? String(r.status)}
                         </Badge>
                       </Td>
-                      <Td>
-                        <div className="flex items-center gap-2">
-                          {r.status !== "pago" && r.status !== "cancelado" ? (
-                            pagandoId === num(r.id) ? (
-                              // Mesma pergunta do recebimento: em dinheiro (comum
-                              // quando o entregador cobra na hora) sai do caixa
-                              // aberto da loja; antes a baixa nao lancava nada e a
-                              // gaveta fechava com SOBRA sem explicacao.
-                              <div className="flex items-center gap-2">
-                                <Select
-                                  className="h-8 w-40"
-                                  aria-label="Forma de pagamento"
-                                  value={formaPag}
-                                  onChange={(e) =>
-                                    setFormaPag(e.target.value as ReceiptMethod | "")
-                                  }
-                                >
-                                  <option value="">Como pagou?</option>
-                                  {RECEIPT_METHODS.map((m) => (
-                                    <option key={m} value={m}>
-                                      {RECEIPT_METHOD_LABELS[m]}
-                                    </option>
-                                  ))}
-                                </Select>
-                                <Button
-                                  size="sm"
-                                  disabled={!formaPag || confirmandoPagamento}
-                                  onClick={async () => {
-                                    if (!formaPag || confirmandoPagamento) return;
-                                    setConfirmandoPagamento(true);
-                                    try {
-                                      const ok = await runAction(
-                                        () =>
-                                          settlePayableFn({
-                                            data: {
-                                              id: num(r.id),
-                                              amount: num(r.amount) - num(r.paid_amount),
-                                              method: formaPag,
-                                              storeId: storeId ?? null,
-                                            },
-                                          }),
-                                        { sucesso: "Baixa registrada." },
-                                      );
-                                      if (!ok) return;
-                                      setPagandoId(null);
-                                      void qc.invalidateQueries({ queryKey: ["ap"] });
-                                      void qc.invalidateQueries({ queryKey: ["register"] });
-                                    } finally {
-                                      setConfirmandoPagamento(false);
-                                    }
-                                  }}
-                                >
-                                  {confirmandoPagamento ? "Confirmando…" : "Confirmar"}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setPagandoId(null)}
-                                >
-                                  Cancelar
-                                </Button>
-                              </div>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                  setPagandoId(num(r.id));
-                                  setFormaPag("");
-                                }}
-                              >
-                                Pagar
-                              </Button>
-                            )
-                          ) : null}
+                      <TdActions>
                           {pagandoId !== num(r.id) &&
                           r.last_settlement_amount != null &&
                           r.status !== "cancelado" ? (
@@ -577,8 +514,80 @@ function FinanceiroPage() {
                               Cancelar conta
                             </Button>
                           ) : null}
-                        </div>
-                      </Td>
+                          {r.status !== "pago" && r.status !== "cancelado" ? (
+                            pagandoId === num(r.id) ? (
+                              // Mesma pergunta do recebimento: em dinheiro (comum
+                              // quando o entregador cobra na hora) sai do caixa
+                              // aberto da loja; antes a baixa nao lancava nada e a
+                              // gaveta fechava com SOBRA sem explicacao.
+                              <div className="flex items-center gap-2">
+                                <Select
+                                  className="h-8 w-40"
+                                  aria-label="Forma de pagamento"
+                                  value={formaPag}
+                                  onChange={(e) =>
+                                    setFormaPag(e.target.value as ReceiptMethod | "")
+                                  }
+                                >
+                                  <option value="">Como pagou?</option>
+                                  {RECEIPT_METHODS.map((m) => (
+                                    <option key={m} value={m}>
+                                      {RECEIPT_METHOD_LABELS[m]}
+                                    </option>
+                                  ))}
+                                </Select>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setPagandoId(null)}
+                                >
+                                  Cancelar
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={!formaPag || confirmandoPagamento}
+                                  onClick={async () => {
+                                    if (!formaPag || confirmandoPagamento) return;
+                                    setConfirmandoPagamento(true);
+                                    try {
+                                      const ok = await runAction(
+                                        () =>
+                                          settlePayableFn({
+                                            data: {
+                                              id: num(r.id),
+                                              amount: num(r.amount) - num(r.paid_amount),
+                                              method: formaPag,
+                                              storeId: storeId ?? null,
+                                            },
+                                          }),
+                                        { sucesso: "Baixa registrada." },
+                                      );
+                                      if (!ok) return;
+                                      setPagandoId(null);
+                                      void qc.invalidateQueries({ queryKey: ["ap"] });
+                                      void qc.invalidateQueries({ queryKey: ["register"] });
+                                    } finally {
+                                      setConfirmandoPagamento(false);
+                                    }
+                                  }}
+                                >
+                                  {confirmandoPagamento ? "Confirmando…" : "Confirmar"}
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setPagandoId(num(r.id));
+                                  setFormaPag("");
+                                }}
+                              >
+                                Pagar
+                              </Button>
+                            )
+                          ) : null}
+                      </TdActions>
                     </tr>
                   );
                 })}
@@ -600,36 +609,38 @@ function FinanceiroPage() {
           <CrediarioPanel storeId={storeId ?? null} />
         </TabsContent>
         <TabsContent value="receber">
-          <Button
-            className="mb-block"
-            size="sm"
-            onClick={() => {
-              setDesc("");
-              setAmount("");
-              setDue("");
-              setRecCustomer(null);
-              setOpenRec(true);
-            }}
+          <Toolbar
+            actions={
+              <Button
+                onClick={() => {
+                  setDesc("");
+                  setAmount("");
+                  setDue("");
+                  setRecCustomer(null);
+                  setOpenRec(true);
+                }}
+              >
+                Novo título
+              </Button>
+            }
           >
-            Novo título
-          </Button>
-          <Input
-            className="mb-block max-w-sm"
-            placeholder="Descrição ou cliente"
-            aria-label="Buscar conta a receber por descrição ou cliente"
-            value={recQ}
-            onChange={(e) => {
-              setRecQ(e.target.value);
-              setRecPage(0);
-            }}
-          />
+            <SearchField
+              label="Buscar conta a receber por descrição ou cliente"
+              placeholder="Descrição ou cliente"
+              value={recQ}
+              onChange={(v) => {
+                setRecQ(v);
+                setRecPage(0);
+              }}
+            />
+          </Toolbar>
           {!recItems.length ? (
             <EmptyState
               icon={recTermo ? undefined : Wallet}
               title={
                 recTermo
-                  ? `Nenhuma conta a receber encontrada para “${recTermo}”.`
-                  : "Nenhuma conta a receber cadastrada."
+                  ? `Nenhuma conta a receber encontrada para “${recTermo}”`
+                  : "Nenhuma conta a receber cadastrada"
               }
               description={
                 recTermo
@@ -665,7 +676,7 @@ function FinanceiroPage() {
                       Valor
                     </Th>
                     <Th>Status</Th>
-                    <Th></Th>
+                    <ThActions />
                   </tr>
                 }
               >
@@ -690,80 +701,7 @@ function FinanceiroPage() {
                           {ACCOUNT_STATUS_LABELS[String(r.status)] ?? String(r.status)}
                         </Badge>
                       </Td>
-                      <Td>
-                        <div className="flex items-center gap-2">
-                          {r.status !== "pago" && r.status !== "cancelado" ? (
-                            recebendoId === num(r.id) ? (
-                              // Pergunta COMO foi pago antes de dar baixa: em dinheiro
-                              // o valor entra no caixa aberto; antes a baixa nao
-                              // lancava nada e a gaveta fechava com sobra.
-                              <div className="flex items-center gap-2">
-                                <Select
-                                  className="h-8 w-40"
-                                  aria-label="Forma de recebimento"
-                                  value={formaRec}
-                                  onChange={(e) =>
-                                    setFormaRec(e.target.value as ReceiptMethod | "")
-                                  }
-                                >
-                                  <option value="">Como pagou?</option>
-                                  {RECEIPT_METHODS.map((m) => (
-                                    <option key={m} value={m}>
-                                      {RECEIPT_METHOD_LABELS[m]}
-                                    </option>
-                                  ))}
-                                </Select>
-                                <Button
-                                  size="sm"
-                                  disabled={!formaRec || confirmandoRecebimento}
-                                  onClick={async () => {
-                                    if (!formaRec || confirmandoRecebimento) return;
-                                    setConfirmandoRecebimento(true);
-                                    try {
-                                      const ok = await runAction(
-                                        () =>
-                                          settleReceivableFn({
-                                            data: {
-                                              id: num(r.id),
-                                              amount: num(r.amount) - num(r.received_amount),
-                                              method: formaRec,
-                                              storeId: storeId ?? null,
-                                            },
-                                          }),
-                                        { sucesso: "Recebimento registrado." },
-                                      );
-                                      if (!ok) return;
-                                      setRecebendoId(null);
-                                      void qc.invalidateQueries({ queryKey: ["ar"] });
-                                      void qc.invalidateQueries({ queryKey: ["register"] });
-                                    } finally {
-                                      setConfirmandoRecebimento(false);
-                                    }
-                                  }}
-                                >
-                                  {confirmandoRecebimento ? "Confirmando…" : "Confirmar"}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setRecebendoId(null)}
-                                >
-                                  Cancelar
-                                </Button>
-                              </div>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                  setRecebendoId(num(r.id));
-                                  setFormaRec("");
-                                }}
-                              >
-                                Receber
-                              </Button>
-                            )
-                          ) : null}
+                      <TdActions>
                           {recebendoId !== num(r.id) &&
                           r.last_settlement_amount != null &&
                           r.status !== "cancelado" ? (
@@ -801,8 +739,79 @@ function FinanceiroPage() {
                               Cancelar conta
                             </Button>
                           ) : null}
-                        </div>
-                      </Td>
+                          {r.status !== "pago" && r.status !== "cancelado" ? (
+                            recebendoId === num(r.id) ? (
+                              // Pergunta COMO foi pago antes de dar baixa: em dinheiro
+                              // o valor entra no caixa aberto; antes a baixa nao
+                              // lancava nada e a gaveta fechava com sobra.
+                              <div className="flex items-center gap-2">
+                                <Select
+                                  className="h-8 w-40"
+                                  aria-label="Forma de recebimento"
+                                  value={formaRec}
+                                  onChange={(e) =>
+                                    setFormaRec(e.target.value as ReceiptMethod | "")
+                                  }
+                                >
+                                  <option value="">Como pagou?</option>
+                                  {RECEIPT_METHODS.map((m) => (
+                                    <option key={m} value={m}>
+                                      {RECEIPT_METHOD_LABELS[m]}
+                                    </option>
+                                  ))}
+                                </Select>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setRecebendoId(null)}
+                                >
+                                  Cancelar
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={!formaRec || confirmandoRecebimento}
+                                  onClick={async () => {
+                                    if (!formaRec || confirmandoRecebimento) return;
+                                    setConfirmandoRecebimento(true);
+                                    try {
+                                      const ok = await runAction(
+                                        () =>
+                                          settleReceivableFn({
+                                            data: {
+                                              id: num(r.id),
+                                              amount: num(r.amount) - num(r.received_amount),
+                                              method: formaRec,
+                                              storeId: storeId ?? null,
+                                            },
+                                          }),
+                                        { sucesso: "Recebimento registrado." },
+                                      );
+                                      if (!ok) return;
+                                      setRecebendoId(null);
+                                      void qc.invalidateQueries({ queryKey: ["ar"] });
+                                      void qc.invalidateQueries({ queryKey: ["register"] });
+                                    } finally {
+                                      setConfirmandoRecebimento(false);
+                                    }
+                                  }}
+                                >
+                                  {confirmandoRecebimento ? "Confirmando…" : "Confirmar"}
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setRecebendoId(num(r.id));
+                                  setFormaRec("");
+                                }}
+                              >
+                                Receber
+                              </Button>
+                            )
+                          ) : null}
+                      </TdActions>
                     </tr>
                   );
                 })}
@@ -818,21 +827,26 @@ function FinanceiroPage() {
           />
         </TabsContent>
         <TabsContent value="fluxo">
-          <div className="space-y-2 text-sm">
-            {(flow.data?.inflows ?? []).map((i) => (
-              <div
-                key={i.method}
-                className="flex justify-between rounded-lg border border-border bg-card px-4 py-3"
-              >
-                <span>
-                  {PAYMENT_LABELS[i.method as keyof typeof PAYMENT_LABELS] ??
-                    CASH_ACCOUNT_LABELS[i.method] ??
-                    i.method}
-                </span>
-                <span className="tabular">{formatBRL(i.total)}</span>
-              </div>
-            ))}
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle>Entradas do mês por forma de pagamento</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {flow.data?.inflows.length ? (
+                <BarList
+                  data={flow.data.inflows.map((i) => ({
+                    name:
+                      PAYMENT_LABELS[i.method as keyof typeof PAYMENT_LABELS] ??
+                      CASH_ACCOUNT_LABELS[i.method] ??
+                      i.method,
+                    value: i.total,
+                  }))}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">Nenhuma entrada neste mês.</p>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
         <TabsContent value="desp">
           <form
@@ -879,7 +893,7 @@ function FinanceiroPage() {
                 setAmountError(null);
                 setDateError(null);
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : "Falha ao lançar a despesa.");
+                toast.error(mensagemDeErro(err, "Falha ao lançar a despesa."));
               } finally {
                 setLancandoDespesa(false);
               }
@@ -956,7 +970,7 @@ function FinanceiroPage() {
           {!expenseItems.length ? (
             <EmptyState
               icon={Wallet}
-              title="Nenhuma despesa lançada."
+              title="Nenhuma despesa lançada"
               description="Use o formulário acima para lançar a primeira despesa (aluguel, energia, marketing…)."
             />
           ) : (
@@ -971,7 +985,7 @@ function FinanceiroPage() {
                     <Th>Descrição</Th>
                     <Th>Categoria</Th>
                     <Th className="col-num">Valor</Th>
-                    <Th></Th>
+                    <ThActions />
                   </tr>
                 }
               >
@@ -981,7 +995,7 @@ function FinanceiroPage() {
                     <Td>{String(e.description)}</Td>
                     <Td>{String(e.category ?? "—")}</Td>
                     <Td className="tabular col-num">{formatBRL(num(e.amount))}</Td>
-                    <Td>
+                    <TdActions>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -996,7 +1010,7 @@ function FinanceiroPage() {
                       >
                         Cancelar despesa
                       </Button>
-                    </Td>
+                    </TdActions>
                   </tr>
                 ))}
               </DataTable>

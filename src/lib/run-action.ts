@@ -44,6 +44,12 @@ export async function runAction(
  */
 export function mensagemDeErro(e: unknown, fallback?: string): string {
   const padrao = fallback ?? "Não foi possível concluir.";
+  if (falhaDeRede(e)) return `${padrao.replace(/\.?$/, ".")} Sem resposta do servidor: confira a conexão.`;
   if (e instanceof TypeError) return padrao;
   return e instanceof Error ? e.message : padrao;
+}
+
+/** O pedido nao chegou, ou a resposta nao voltou. Textos do Chrome, do Firefox e do Safari, nesta ordem. */
+export function falhaDeRede(e: unknown): boolean {
+  return e instanceof TypeError && /failed to fetch|networkerror|load failed/i.test(e.message);
 }

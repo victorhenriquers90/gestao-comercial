@@ -10,7 +10,8 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Receipt, type ReceiptCompany, type ReceiptData } from "@/components/receipt";
 import { TaxBreakdown } from "@/components/tax-breakdown";
-import { clickableRow, ConfirmBar, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { clickableRow, ConfirmBar, DataTable, EmptyState, KpiCard, PageHeader, Pager, PageSkeleton, PanelSkeleton, QueryError, Td, Th, toggleSort, type SortState } from "@/components/shared";
+import { DateRangeField, SearchField, Toolbar } from "@/components/toolbar";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useSearchId } from "@/hooks/use-search-id";
 import { useSelection } from "@/hooks/use-selection";
@@ -26,6 +27,7 @@ import {
   NFCE_CANCEL_WINDOW_MINUTES,
   cancelWindow,
 } from "@/lib/nfce-cancel";
+import { mensagemDeErro } from "@/lib/run-action";
 import { num } from "@/lib/utils";
 
 export const Route = createFileRoute("/app/vendas")({
@@ -136,7 +138,7 @@ function VendasPage() {
       void qc.invalidateQueries({ queryKey: ["sale", openId] });
       void qc.invalidateQueries({ queryKey: ["notifications"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao cancelar a nota.");
+      toast.error(mensagemDeErro(e, "Falha ao cancelar a nota."));
     } finally {
       setNfceBusy(false);
     }
@@ -158,7 +160,7 @@ function VendasPage() {
       void qc.invalidateQueries({ queryKey: ["sale", openId] });
       void qc.invalidateQueries({ queryKey: ["sales"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao emitir.");
+      toast.error(mensagemDeErro(e, "Falha ao emitir."));
     } finally {
       setNfceBusy(false);
     }
@@ -173,7 +175,7 @@ function VendasPage() {
       void qc.invalidateQueries({ queryKey: ["sale", openId] });
       void qc.invalidateQueries({ queryKey: ["sales"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao consultar status.");
+      toast.error(mensagemDeErro(e, "Falha ao consultar status."));
     } finally {
       setNfceBusy(false);
     }
@@ -194,7 +196,10 @@ function VendasPage() {
       />
       {kpis ? (
         <div className="mb-5 kpi-grid">
-          <KpiCard label="Faturamento do período" value={formatBRL(kpis.revenue)} tone="success" />
+          <KpiCard
+            label={from || to ? "Faturamento do período" : "Faturamento total"}
+            value={formatBRL(kpis.revenue)}
+          />
           <KpiCard label="Vendas" value={String(kpis.salesCount)} />
           <KpiCard label="Ticket médio" value={formatBRL(kpis.avgTicket)} />
           <KpiCard
@@ -204,42 +209,34 @@ function VendasPage() {
           />
         </div>
       ) : null}
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Input
-          className="max-w-xs"
+      <Toolbar>
+        <SearchField
+          label="Buscar venda por número ou cliente"
           placeholder="Número ou cliente"
-          aria-label="Buscar venda por número ou cliente"
           value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
+          onChange={(v) => {
+            setQ(v);
             setPage(0);
           }}
         />
-        <Input
-          type="date"
-          className="w-40"
-          aria-label="Vendas a partir de"
-          value={from}
-          onChange={(e) => {
-            setFrom(e.target.value);
+        <DateRangeField
+          label="Período das vendas"
+          from={from}
+          to={to}
+          onFrom={(v) => {
+            setFrom(v);
+            setPage(0);
+          }}
+          onTo={(v) => {
+            setTo(v);
             setPage(0);
           }}
         />
-        <Input
-          type="date"
-          className="w-40"
-          aria-label="Vendas até"
-          value={to}
-          onChange={(e) => {
-            setTo(e.target.value);
-            setPage(0);
-          }}
-        />
-      </div>
+      </Toolbar>
       {!items.length ? (
         <EmptyState
           icon={ShoppingBag}
-          title="Nenhuma venda neste filtro."
+          title="Nenhuma venda neste filtro"
           description="Ajuste o período ou registre a primeira venda no PDV."
           action={
             <Button asChild variant="outline">
@@ -291,6 +288,8 @@ function VendasPage() {
           <DialogHeader>
             <DialogTitle>Venda {detail.data ? `nº ${detail.data.sale.number}` : ""}</DialogTitle>
           </DialogHeader>
+          {detail.isPending ? <PanelSkeleton rows={10} /> : null}
+          {detail.isError ? <QueryError error={detail.error} fallback="Erro ao abrir a venda." /> : null}
           {detail.data ? (
             <div className="space-y-block text-sm">
               <Receipt
@@ -519,7 +518,7 @@ function VendasPage() {
             setOpenId(null);
             void qc.invalidateQueries({ queryKey: ["sales"] });
           } catch (e) {
-            toast.error(e instanceof Error ? e.message : "Falha");
+            toast.error(mensagemDeErro(e));
           }
         }}
       />

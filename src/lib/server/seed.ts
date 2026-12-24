@@ -363,7 +363,7 @@ export async function seedCompany(
           productId,
           price: d.price,
           cost: d.cost,
-          name: `${d.name} ${v.color} ${v.size}`,
+          name: [d.name, v.color, v.size].filter(Boolean).join(" · "),
           categoryId: catIds[d.cat] ?? null,
           parentCategoryId: catParent[d.cat] ?? null,
         });

@@ -5,7 +5,15 @@ import { dump, type Row } from "@/lib/json";
 import { optionalLine } from "@/lib/sanitize";
 import { parseCountedQuantity } from "@/lib/stock-count";
 import { num } from "@/lib/utils";
-import { assertStore, assertVariants, audit, requireTenant } from "./context";
+import {
+  assertRecordStore,
+  assertStore,
+  assertVariants,
+  audit,
+  boundStoreId,
+  requireTenant,
+  scopeStore,
+} from "./context";
 import { applyStockChange } from "./stock";
 
 /**
@@ -40,7 +48,7 @@ export const listStockCountsFn = createServerFn({ method: "POST" })
           and ($2::int is null or c.store_id = $2)
         order by c.created_at desc
         limit 50`,
-      [tenant.companyId, data.storeId ?? null],
+      [tenant.companyId, scopeStore(tenant, data.storeId)],
     );
     return dump(rows);
   });
@@ -86,6 +94,7 @@ export const getStockCountFn = createServerFn({ method: "POST" })
        where c.id = ${data.id} and c.company_id = ${tenant.companyId}
     `;
     if (!count) throw new Error("Inventário não encontrado.");
+    assertRecordStore(tenant, count.store_id as number);
 
     // Custo so pra quem ja pode ve-lo em outro lugar (mesma regra do
     // searchPosFn): o valor da divergencia e informacao de margem.
@@ -127,6 +136,7 @@ export const saveCountItemFn = createServerFn({ method: "POST" })
          for share
       `;
       if (!count) throw new Error("Inventário não encontrado.");
+      assertRecordStore(tenant, count.store_id);
       if (count.status !== "aberto") throw new Error("Este inventário já foi encerrado.");
 
       /*
@@ -171,12 +181,13 @@ export const removeCountItemFn = createServerFn({ method: "POST" })
     // Mesma trava do saveCountItemFn: apagar linha de inventario ja aplicado
     // tiraria do registro uma diferenca que foi lancada no estoque.
     return sql.transaction(async (sql) => {
-      const [count] = await sql<{ status: string }>`
-        select status from stock_counts
+      const [count] = await sql<{ store_id: number; status: string }>`
+        select store_id, status from stock_counts
          where id = ${data.countId} and company_id = ${tenant.companyId}
          for share
       `;
       if (!count) throw new Error("Inventário não encontrado.");
+      assertRecordStore(tenant, count.store_id);
       if (count.status !== "aberto") throw new Error("Este inventário já foi encerrado.");
       await sql`
         delete from stock_count_items
@@ -193,9 +204,11 @@ export const cancelStockCountFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "stock.adjust");
+    const presa = boundStoreId(tenant);
     const rows = await sql<{ id: number }>`
       update stock_counts set status = 'cancelado'
        where id = ${data.id} and company_id = ${tenant.companyId} and status = 'aberto'
+         and (${presa}::int is null or store_id = ${presa})
        returning id
     `;
     if (!rows.length) throw new Error("Inventário não encontrado ou já encerrado.");
@@ -222,6 +235,7 @@ export const applyStockCountFn = createServerFn({ method: "POST" })
          where id = ${data.id} and company_id = ${tenant.companyId} for update
       `;
       if (!count) throw new Error("Inventário não encontrado.");
+      assertRecordStore(tenant, count.store_id);
       if (count.status !== "aberto") throw new Error("Este inventário já foi encerrado.");
 
       const items = await tx<{

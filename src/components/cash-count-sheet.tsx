@@ -76,7 +76,7 @@ export function CashCountSheet({
 
   return (
     <div>
-      <div className="flex gap-1 rounded-lg bg-muted p-1" role="group" aria-label="Como contar">
+      <div className="flex gap-1 rounded-lg bg-foreground/7 p-1" role="group" aria-label="Como contar">
         {(
           [
             ["cedula", "Por cédula"],
@@ -90,7 +90,7 @@ export function CashCountSheet({
             aria-pressed={modo === valor}
             onClick={() => onModo(valor)}
             className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50 ${
-              modo === valor ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
+              modo === valor ? "bg-card text-foreground shadow-soft dark:bg-foreground/14" : "text-muted-foreground"
             }`}
           >
             {rotulo}

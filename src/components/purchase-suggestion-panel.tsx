@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
 import { DataTable, EmptyState, KpiCard, Td, Th } from "@/components/shared";
-import { formatBRL, formatQty } from "@/lib/format";
-import { runAction } from "@/lib/run-action";
+import { formatBRL, formatQty, plural } from "@/lib/format";
+import { mensagemDeErro, runAction } from "@/lib/run-action";
 import { savePurchaseFn } from "@/lib/server/catalog";
 import { suggestPurchaseFn } from "@/lib/server/purchase-suggestion";
 
@@ -18,7 +18,14 @@ import { suggestPurchaseFn } from "@/lib/server/purchase-suggestion";
  * ORCAMENTO, ja com os itens e o custo, pra quem compra revisar antes de
  * virar pedido de verdade.
  */
-export function PurchaseSuggestionPanel({ storeId }: { storeId: number | null }) {
+export function PurchaseSuggestionPanel({
+  storeId,
+  onCreated,
+}: {
+  storeId: number | null;
+  /** Abre o orcamento recem-criado: o aviso manda revisar, e a revisao fica a um clique. */
+  onCreated: (purchaseId: number) => void;
+}) {
   const qc = useQueryClient();
   const [cobertura, setCobertura] = useState("30");
   const [janela, setJanela] = useState("60");
@@ -76,7 +83,7 @@ export function PurchaseSuggestionPanel({ storeId }: { storeId: number | null })
       {dados.isPending ? <p className="text-sm text-muted-foreground">Calculando…</p> : null}
       {dados.error ? (
         <p className="text-sm text-destructive">
-          {dados.error instanceof Error ? dados.error.message : "Erro ao calcular a sugestão."}
+          {mensagemDeErro(dados.error, "Erro ao calcular a sugestão.")}
         </p>
       ) : null}
 
@@ -106,7 +113,7 @@ export function PurchaseSuggestionPanel({ storeId }: { storeId: number | null })
                 <div>
                   <p className="ed-title">{g.supplierName}</p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    {g.itens.length} peça(s) · {formatBRL(g.total)} pelo custo
+                    {plural(g.itens.length, "peça", "peças")} · {formatBRL(g.total)} pelo custo
                   </p>
                 </div>
                 {g.supplierId == null ? (
@@ -121,9 +128,10 @@ export function PurchaseSuggestionPanel({ storeId }: { storeId: number | null })
                     disabled={gerando != null}
                     onClick={async () => {
                       setGerando(String(g.supplierId));
+                      let criado: number | undefined;
                       const ok = await runAction(
-                        () =>
-                          savePurchaseFn({
+                        async () => {
+                          const r = await savePurchaseFn({
                             data: {
                               storeId,
                               supplierId: g.supplierId,
@@ -141,11 +149,15 @@ export function PurchaseSuggestionPanel({ storeId }: { storeId: number | null })
                                 unitCost: i.cost,
                               })),
                             },
-                          }),
-                        { sucesso: "Orçamento criado — revise antes de virar pedido." },
+                          });
+                          criado = r.id;
+                        },
+                        { sucesso: "Orçamento criado. Revise e edite antes de virar pedido." },
                       );
                       setGerando(null);
-                      if (ok) void qc.invalidateQueries({ queryKey: ["purchases"] });
+                      if (!ok) return;
+                      void qc.invalidateQueries({ queryKey: ["purchases"] });
+                      if (criado != null) onCreated(criado);
                     }}
                   >
                     Gerar orçamento

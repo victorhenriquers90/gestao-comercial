@@ -8,9 +8,9 @@ import { Input } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { Panel } from "@/components/ui/panel";
 import { RECEIPT_METHOD_LABELS, RECEIPT_METHODS, type ReceiptMethod } from "@/lib/constants";
-import { EmptyState, KpiCard } from "@/components/shared";
+import { EmptyState, KpiCard, PanelSkeleton } from "@/components/shared";
 import { AGING_LABELS, type AgingBucket } from "@/lib/crediario-aging";
-import { formatBRL, formatDate, formatDoc, formatPhone } from "@/lib/format";
+import { formatBRL, formatDate, formatDoc, formatPhone, plural } from "@/lib/format";
 import { parseMoneyInput } from "@/lib/money-input";
 import { runAction } from "@/lib/run-action";
 import { listCrediarioFn } from "@/lib/server/crediario";
@@ -53,7 +53,7 @@ export function CrediarioPanel({ storeId }: { storeId: number | null }) {
     <div className="space-y-block">
       {t ? (
         <div className="kpi-grid">
-          <KpiCard label="Total a receber" value={formatBRL(t.total)} hint={`${t.clientes} cliente(s)`} />
+          <KpiCard label="Total a receber" value={formatBRL(t.total)} hint={plural(t.clientes, "cliente", "clientes")} />
           <KpiCard
             label="Vencido"
             value={formatBRL(t.vencido)}
@@ -103,7 +103,7 @@ export function CrediarioPanel({ storeId }: { storeId: number | null }) {
         Mostrar só quem está em atraso
       </label>
 
-      {dados.isPending ? <p className="text-sm text-muted-foreground">Carregando…</p> : null}
+      {dados.isPending ? <PanelSkeleton /> : null}
 
       {dados.data && dados.data.clientes.length === 0 ? (
         <EmptyState
@@ -140,15 +140,15 @@ export function CrediarioPanel({ storeId }: { storeId: number | null }) {
                     <span className="text-warning">sem telefone cadastrado</span>
                   )}
                   <span>
-                    {c.resumo.parcelas} parcela(s) em aberto
+                    {plural(c.resumo.parcelas, "parcela", "parcelas")} em aberto
                   </span>
                 </p>
               </div>
               <div className="text-right">
-                <p className="font-display text-xl font-semibold tabular">{formatBRL(c.resumo.total)}</p>
+                <p className="tabular text-xl font-semibold">{formatBRL(c.resumo.total)}</p>
                 {c.resumo.vencido > 0 ? (
                   <Badge variant="danger">
-                    {formatBRL(c.resumo.vencido)} vencido · {c.resumo.diasAtraso} dia(s)
+                    {formatBRL(c.resumo.vencido)} vencido · {plural(c.resumo.diasAtraso, "dia", "dias")}
                   </Badge>
                 ) : (
                   <Badge variant="success">Em dia</Badge>

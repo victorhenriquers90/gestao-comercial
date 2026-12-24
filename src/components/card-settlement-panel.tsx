@@ -5,9 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
-import { EmptyState, KpiCard } from "@/components/shared";
+import { EmptyState, KpiCard, PanelSkeleton } from "@/components/shared";
 import { BATCH_STATUS_LABELS, compareDeposit, effectiveFeePct } from "@/lib/card-settlement";
-import { formatBRL, formatDate } from "@/lib/format";
+import { formatBRL, formatDate, plural } from "@/lib/format";
 import { parseMoneyInput } from "@/lib/money-input";
 import { runAction } from "@/lib/run-action";
 import { listCardSettlementsFn, settleCardBatchFn } from "@/lib/server/card-settlement";
@@ -36,7 +36,7 @@ export function CardSettlementPanel({ storeId }: { storeId: number | null }) {
     <div className="space-y-block">
       {t ? (
         <div className="kpi-grid">
-          <KpiCard label="A receber do cartão" value={formatBRL(t.aReceber)} hint={`${t.lotes} lote(s)`} />
+          <KpiCard label="A receber do cartão" value={formatBRL(t.aReceber)} hint={plural(t.lotes, "lote", "lotes")} />
           <KpiCard label="Cai hoje" value={formatBRL(t.hoje)} />
           <KpiCard
             label="Não caiu"
@@ -48,7 +48,7 @@ export function CardSettlementPanel({ storeId }: { storeId: number | null }) {
         </div>
       ) : null}
 
-      {dados.isPending ? <p className="text-sm text-muted-foreground">Carregando…</p> : null}
+      {dados.isPending ? <PanelSkeleton /> : null}
 
       {dados.data && dados.data.lotes.length === 0 ? (
         <EmptyState
@@ -69,11 +69,11 @@ export function CardSettlementPanel({ storeId }: { storeId: number | null }) {
               <div>
                 <p className="ed-title">{formatDate(l.dueDate)}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {l.parcelas} parcela(s){l.bandeiras ? ` · ${l.bandeiras}` : ""}
+                  {plural(l.parcelas, "parcela", "parcelas")}{l.bandeiras ? ` · ${l.bandeiras}` : ""}
                 </p>
               </div>
               <div className="text-right">
-                <p className="font-display text-xl font-semibold tabular">{formatBRL(l.liquido)}</p>
+                <p className="tabular text-xl font-semibold">{formatBRL(l.liquido)}</p>
                 <Badge
                   variant={
                     l.status === "atrasado" ? "danger" : l.status === "hoje" ? "warning" : "muted"
