@@ -1374,6 +1374,9 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
     loja). Sem caixa aberto (comissão paga fora do expediente, ou loja
     não informada), não há o que ajustar.
 
+    **Mudou no item 222**: só sai da gaveta o líquido, e só quando a comissão
+    é paga em dinheiro.
+
     Verificado ao vivo com contraste direto: pagamento feito ANTES do
     fix ficou sem sangria (confirmado por SQL); uma segunda venda +
     pagamento DEPOIS do fix no mesmo teste gerou a linha de sangria
@@ -10869,8 +10872,7 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
 
      **Fora da regra, de propósito**: parcela de crediário já recebida em
      dinheiro se desfaz pelo estorno no Financeiro, que já exige caixa aberto.
-     Comissão paga com o caixa fechado continua sem lançar saída
-     (`settleSellerBatch`).
+     Pagamento de comissão tem regra própria: item 222.
 
 221. **Saída do PDV, e a venda que se perdia ao sair (2026-12-24, relato do
      dono).** Ele usa o sistema como app instalado, sem o voltar do navegador, e
@@ -10896,6 +10898,36 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
 
      **Fora, de propósito**: `/app/pdv-tablet` segue sem barra nenhuma, com o
      próprio "Sair".
+
+222. **Pagar comissão pergunta a forma (2026-12-24, pedido do dono).** Todo
+     pagamento era tratado como dinheiro da gaveta. Pago por PIX com o caixa
+     aberto, o fechamento acusava sobra; pago em dinheiro com o caixa fechado, a
+     saída não era lançada.
+
+     **Regra** (`payCommissions`, em `finance.ts`): dinheiro, PIX ou
+     transferência, sem nenhuma marcada de início. Dinheiro exige o caixa da loja
+     aberto e sai dele; as outras não tocam na gaveta. A forma fica em
+     `commissions.paid_method` e aparece na lista, no recibo e na auditoria. Nas
+     pagas antes disto ela é nula, e a tela não mostra nada.
+
+     **Só o líquido sai da gaveta** (muda o item 44). O imposto retido continua
+     na loja até a guia ser paga, e dar saída dele junto fazia o fechamento
+     acusar sobra. Ele segue virando despesa em Impostos, sem movimento de caixa.
+
+     **O valor da janela é o que será pago.** O imposto é refeito no pagamento (a
+     faixa do mês conta só o que já foi pago), então o líquido gravado na venda
+     não serve. `previewCommissionPaymentFn` e o pagamento usam a mesma
+     `sellerPayout`; se o valor mudou com a janela aberta, o servidor recusa.
+
+     **`expenses.origin`** (migration `0054`) marca a despesa que nasceu de uma
+     comissão. Ela era reconhecida pelo texto e por não ter forma de pagamento, e
+     agora tem. O servidor recusa cancelá-la sozinha e o Financeiro não mostra o
+     botão.
+
+     **Achado e não mexido**: o recibo para assinar ("Recebi o líquido acima")
+     também sai para comissão cancelada (botão "Recibo") e pendente ("Comissão
+     líquida" → "Imprimir recibo"). E cancelar a venda não estorna comissão já
+     paga: decisão do dono, em aberto.
 
 ## Como a próxima IA deve trabalhar
 

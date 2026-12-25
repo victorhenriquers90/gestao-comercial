@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CommissionRulesTab, CommissionSimTab } from "@/components/commission-panel";
 import { CommissionNetTab } from "@/components/commission-net";
+import { CommissionPayDialog, type CommissionPayTarget } from "@/components/commission-pay-dialog";
 import { CommissionSlip, type CommissionSlipData } from "@/components/commission-slip";
 import { IssRateField } from "@/components/iss-rate";
 import { RetentionGuide } from "@/components/retention-guide";
@@ -15,15 +16,14 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Field, Input } from "@/components/ui/input";
 import { NativeCheckbox, Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConfirmBar, DataTable, EmptyState, KpiCard, Pager, PageHeader, PageSkeleton, QueryError, Td, TdActions, Th, ThActions, toggleSort, type SortState } from "@/components/shared";
+import { DataTable, EmptyState, KpiCard, Pager, PageHeader, PageSkeleton, QueryError, Td, TdActions, Th, ThActions, toggleSort, type SortState } from "@/components/shared";
 import { SearchField, Toolbar } from "@/components/toolbar";
-import { useSelection } from "@/hooks/use-selection";
-import { ACCOUNT_STATUS_LABELS, pageTitle } from "@/lib/constants";
+import { ACCOUNT_STATUS_LABELS, pageTitle, RECEIPT_METHOD_LABELS } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatDoc, formatPhone, formatRate } from "@/lib/format";
 import { parseBrDocument, sellerDocKind, maskCnpj } from "@/lib/document";
 import { can } from "@/lib/permissions";
 import { parseTaxBreakdown, TAX_REGIME_LABELS, TAX_REGIMES, clampIss, ISS_DEFAULT, issSellerHint, MEI_ISS_NOTE, type TaxRegime } from "@/lib/tax";
-import { listCommissionsFn, payCommissionFn, payPendingCommissionsFn } from "@/lib/server/finance";
+import { listCommissionsFn } from "@/lib/server/finance";
 import { listSellersFn, saveSellerFn } from "@/lib/server/party";
 import { retentionGuideFn } from "@/lib/server/retention";
 import { getSettingsFn, getTenantFn } from "@/lib/server/session";
@@ -47,7 +47,6 @@ function companyHeader(settings: Awaited<ReturnType<typeof getSettingsFn>> | und
 
 function VendedoresPage() {
   const qc = useQueryClient();
-  const storeId = useSelection((s) => s.storeId);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
     id: undefined as number | undefined,
@@ -67,9 +66,7 @@ function VendedoresPage() {
   const [statusFilter, setStatusFilter] = useState("pendente");
   const [taxOpen, setTaxOpen] = useState<number | null>(null);
   const [slips, setSlips] = useState<CommissionSlipData[] | null>(null);
-  const [payConfirm, setPayConfirm] = useState<
-    { kind: "one"; id: number } | { kind: "all"; sellerId?: number } | null
-  >(null);
+  const [payTarget, setPayTarget] = useState<CommissionPayTarget | null>(null);
   const [equipeQ, setEquipeQ] = useState("");
   const [equipePage, setEquipePage] = useState(0);
   const [teamSort, setTeamSort] = useState<SortState<"name" | "month_revenue" | "month_commission" | "pending">>({
@@ -180,36 +177,17 @@ function VendedoresPage() {
   );
 
   function refreshPay() {
-    void qc.invalidateQueries({ queryKey: ["commissions"] });
-    void qc.invalidateQueries({ queryKey: ["sellers"] });
-    void qc.invalidateQueries({ queryKey: ["expenses"] });
-    void qc.invalidateQueries({ queryKey: ["flow"] });
-    void qc.invalidateQueries({ queryKey: ["dashboard"] });
-    void qc.invalidateQueries({ queryKey: ["retention-guide"] });
-    void qc.invalidateQueries({ queryKey: ["report"] });
-  }
-
-  async function pay(id: number) {
-    try {
-      const res = await payCommissionFn({ data: { id, storeId } });
-      toast.success("Comissão paga. Folha no líquido e retenções em Impostos.");
-      if (res.slips?.length) setSlips(res.slips);
-      refreshPay();
-    } catch (e) {
-      toast.error(mensagemDeErro(e));
-    }
-  }
-
-  async function payAll(sellerId?: number) {
-    try {
-      const res = await payPendingCommissionsFn({
-        data: { storeId, sellerId: sellerId ?? (sellerFilter ? Number(sellerFilter) : undefined) },
-      });
-      toast.success(`${res.count} comissões pagas · líquido ${formatBRL(res.net ?? res.amount)}`);
-      if (res.slips?.length) setSlips(res.slips);
-      refreshPay();
-    } catch (e) {
-      toast.error(mensagemDeErro(e));
+    for (const key of [
+      "commissions",
+      "sellers",
+      "expenses",
+      "flow",
+      "register",
+      "dashboard",
+      "retention-guide",
+      "report",
+    ]) {
+      void qc.invalidateQueries({ queryKey: [key] });
     }
   }
 
@@ -266,6 +244,7 @@ function VendedoresPage() {
     });
     return {
       paidAt: c.paidAt ?? c.createdAt,
+      paidMethod: c.paidMethod,
       sellerName: c.sellerName,
       sellerDocument: seller?.document ?? null,
       sellerPhone: seller?.phone ?? null,
@@ -402,7 +381,7 @@ function VendedoresPage() {
                     </Button>
                   ) : null}
                   {s.pending_commission > 0.009 && podePagarComissao ? (
-                    <Button size="sm" variant="outline" onClick={() => setPayConfirm({ kind: "all", sellerId: s.id })}>
+                    <Button size="sm" variant="outline" onClick={() => setPayTarget({ sellerId: s.id })}>
                       Pagar
                     </Button>
                   ) : null}
@@ -423,7 +402,10 @@ function VendedoresPage() {
           <Toolbar
             actions={
               (statusFilter === "pendente" || statusFilter === "") && podePagarComissao && pendingTotal > 0.009 ? (
-                <Button variant="outline" onClick={() => setPayConfirm({ kind: "all" })}>
+                <Button
+                  variant="outline"
+                  onClick={() => setPayTarget({ sellerId: sellerFilter ? Number(sellerFilter) : undefined })}
+                >
                   Pagar pendentes
                 </Button>
               ) : undefined
@@ -490,11 +472,16 @@ function VendedoresPage() {
                   <Badge variant={statusBadgeVariant(c.status)}>
                     {ACCOUNT_STATUS_LABELS[c.status] ?? c.status}
                   </Badge>
+                  {c.paidMethod ? (
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {RECEIPT_METHOD_LABELS[c.paidMethod]}
+                    </span>
+                  ) : null}
                 </Td>
                 <Td>{formatDateTime(c.createdAt)}</Td>
                 <TdActions>
                   {c.status === "pendente" && podePagarComissao ? (
-                    <Button size="sm" variant="outline" onClick={() => setPayConfirm({ kind: "one", id: c.id })}>
+                    <Button size="sm" variant="outline" onClick={() => setPayTarget({ id: c.id })}>
                       Pagar
                     </Button>
                   ) : c.status === "pendente" ? null : (
@@ -737,29 +724,17 @@ function VendedoresPage() {
         </DialogContent>
       </Dialog>
 
-      <ConfirmBar
-        open={payConfirm != null}
-        title={(() => {
-          if (!payConfirm) return "";
-          if (payConfirm.kind === "one") {
-            const c = commissionItems.find((x) => x.id === payConfirm.id);
-            return `Pagar a comissão de ${c ? formatBRL(c.net) + " de " + c.sellerName : "este item"}? Não dá pra desfazer pela tela.`;
-          }
-          if (payConfirm.sellerId != null) {
-            const s = sellers.find((x) => x.id === payConfirm.sellerId);
-            return `Pagar ${s ? formatBRL(s.pending_net ?? s.pending_commission) + " em comissões pendentes de " + s.name : "as comissões pendentes deste vendedor"}? Não dá pra desfazer pela tela.`;
-          }
-          return "Pagar todas as comissões pendentes do filtro atual? Não dá pra desfazer pela tela.";
-        })()}
-        confirmLabel="Pagar"
-        onCancel={() => setPayConfirm(null)}
-        onConfirm={() => {
-          const confirm = payConfirm!;
-          setPayConfirm(null);
-          if (confirm.kind === "one") void pay(confirm.id);
-          else void payAll(confirm.sellerId);
-        }}
-      />
+      {payTarget ? (
+        <CommissionPayDialog
+          target={payTarget}
+          onClose={() => setPayTarget(null)}
+          onPaid={(pagos) => {
+            setPayTarget(null);
+            setSlips(pagos);
+            refreshPay();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { RECEIPT_METHOD_LABELS, type CommissionPayMethod } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatDoc } from "@/lib/format";
 import { slipTitle, type TaxRegime, type TaxResult } from "@/lib/tax";
 
@@ -11,6 +12,8 @@ export type CommissionSlipSale = {
 
 export type CommissionSlipData = {
   paidAt: string;
+  /** Vazio na simulacao e nas pagas antes de a forma ser perguntada. */
+  paidMethod?: CommissionPayMethod | null;
   sellerName: string;
   sellerDocument: string | null;
   sellerPhone: string | null;
@@ -90,6 +93,12 @@ export function CommissionSlip({
           <span>LÍQUIDO</span>
           <span>{formatBRL(tax.net)}</span>
         </p>
+        {data.paidMethod ? (
+          <p className="flex justify-between">
+            <span>Forma de pagamento</span>
+            <span>{RECEIPT_METHOD_LABELS[data.paidMethod]}</span>
+          </p>
+        ) : null}
         {tax.employerCost > tax.gross + 0.009 ? (
           <p className="mt-1 flex justify-between">
             <span>Custo loja</span>

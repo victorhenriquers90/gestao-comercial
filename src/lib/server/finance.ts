@@ -7,8 +7,15 @@ import {
   needsExplanation,
   normalizeBreakdown,
 } from "@/lib/cash-count";
-import { isReceiptMethod, isTargetBonusKind, type TargetBonusKind } from "@/lib/constants";
+import {
+  isCommissionPayMethod,
+  isReceiptMethod,
+  isTargetBonusKind,
+  type CommissionPayMethod,
+  type TargetBonusKind,
+} from "@/lib/constants";
 import type { Sql } from "@/lib/db";
+import { formatBRL } from "@/lib/format";
 import { dump, type Row } from "@/lib/json";
 import { assertCan, can } from "@/lib/permissions";
 import {
@@ -1856,7 +1863,7 @@ export const cancelExpenseFn = createServerFn({ method: "POST" })
     assertCan(tenant.role, "finance.write");
     return sql.transaction(async (sql) => {
       const [cur] = await sql<Row>`
-        select description, category, amount, method, cash_movement_id, account_kind, store_id
+        select description, category, amount, method, cash_movement_id, origin, store_id
           from expenses
          where id = ${data.id} and company_id = ${tenant.companyId} and deleted_at is null
          for update
@@ -1865,12 +1872,8 @@ export const cancelExpenseFn = createServerFn({ method: "POST" })
       assertRecordStore(tenant, cur.store_id as number | null);
       // Gerada pelo pagamento de comissao (settleSellerBatch). Cancelar so a
       // despesa deixava a comissao como paga e o dinheiro fora da gaveta, sem
-      // despesa que explicasse. `method` nulo separa da despesa lancada a mao.
-      if (
-        cur.method == null &&
-        cur.account_kind === "caixa" &&
-        /^(Comissão líquida|Retenção INSS\/IRRF\/ISS ·) /.test(String(cur.description))
-      ) {
+      // despesa que explicasse.
+      if (cur.origin === "comissao") {
         throw new Error(
           "Esta despesa veio do pagamento de uma comissão e não pode ser cancelada sozinha: a comissão continuaria como paga.",
         );
@@ -2244,6 +2247,7 @@ export const listCommissionsFn = createServerFn({ method: "POST" })
     const rows = await sql.query<Row>(
       `select count(*) over() as row_count,
               c.id, c.seller_id, c.sale_id, c.amount, c.percent, c.status, c.created_at, c.paid_at, c.note,
+              c.paid_method,
               c.net_amount, c.tax_inss, c.tax_irrf, c.tax_iss, c.tax_other, c.tax_breakdown,
               sl.name as seller_name, s.number as sale_number, s.total as sale_total,
               cr.name as rule_name
@@ -2277,6 +2281,7 @@ export const listCommissionsFn = createServerFn({ method: "POST" })
       status: String(r.status ?? "pendente"),
       createdAt: String(r.created_at ?? ""),
       paidAt: r.paid_at == null ? null : String(r.paid_at),
+      paidMethod: isCommissionPayMethod(r.paid_method) ? r.paid_method : null,
       sellerName: String(r.seller_name ?? ""),
       saleNumber: r.sale_number == null ? null : num(r.sale_number),
       saleTotal: r.sale_total == null ? null : num(r.sale_total),
@@ -2322,19 +2327,23 @@ async function companySlipHeader(sql: Sql, companyId: number) {
   };
 }
 
+/** Uma comissao (`id`), as pendentes de um vendedor (`sellerId`) ou todas. */
+type CommissionTarget = { id?: number; sellerId?: number };
+
 /**
- * `ids` filtra NO SQL, não depois em JS: o `for update of c` abaixo
+ * `id` filtra NO SQL, não depois em JS: o `for update of c` abaixo
  * trava toda linha que o SELECT devolve. Filtrar em JS buscava (e
- * travava) TODA comissão pendente da empresa pra pagar uma única —
- * `payCommissionFn` chama com `ids: [id]` e sem `sellerId`, então travava
- * literalmente todo mundo pendente até aquela transação terminar. Pagar a
- * comissão de um vendedor não tinha por que esperar a de outro.
+ * travava) TODA comissão pendente da empresa pra pagar uma única, até
+ * aquela transação terminar. Pagar a comissão de um vendedor não tinha por
+ * que esperar a de outro.
+ *
+ * `lock` só no pagamento: a prévia não pode ficar na fila de quem paga.
  */
 async function loadPendingCommissions(
   sql: Sql,
   tenant: Tenant,
-  sellerId?: number,
-  ids?: number[],
+  target: CommissionTarget,
+  lock: boolean,
 ): Promise<PendingCommission[]> {
   const rows = await sql.query<{
     id: number;
@@ -2356,12 +2365,21 @@ async function loadPendingCommissions(
        left join commission_rules cr on cr.id = c.rule_id
       where c.company_id = $1 and c.status = 'pendente'
         and ($2::int is null or c.seller_id = $2)
-        and ($3::int[] is null or c.id = any($3))
+        and ($3::int is null or c.id = $3)
         and ($4::int is null or s.store_id = $4)
       order by c.seller_id, c.id
-      for update of c`,
-    [tenant.companyId, sellerId ?? null, ids?.length ? ids : null, boundStoreId(tenant)],
+      ${lock ? "for update of c" : ""}`,
+    [tenant.companyId, target.sellerId ?? null, target.id ?? null, boundStoreId(tenant)],
   );
+  if (!rows.length) {
+    if (target.id == null) throw new Error("Nenhuma comissão pendente neste filtro.");
+    const [row] = await sql<{ status: string }>`
+      select status from commissions where id = ${target.id} and company_id = ${tenant.companyId}
+    `;
+    throw new Error(
+      row ? "Só comissões pendentes podem ser pagas." : "Comissão não encontrada.",
+    );
+  }
   return rows.map((r) => ({
     id: num(r.id),
     amount: num(r.amount),
@@ -2409,21 +2427,38 @@ function taxInsertFromSplit(
   return taxInsert(line);
 }
 
+function groupBySeller(pending: PendingCommission[]): PendingCommission[][] {
+  const groups = new Map<number, PendingCommission[]>();
+  for (const row of pending) {
+    const list = groups.get(row.seller_id) ?? [];
+    list.push(row);
+    groups.set(row.seller_id, list);
+  }
+  return [...groups.values()];
+}
+
+/** Imposto e liquido do que sera pago a UM vendedor: a mesma conta na previa e no pagamento. */
+async function sellerPayout(sql: Sql, tenant: Tenant, rows: PendingCommission[]) {
+  const amounts = rows.map((r) => r.amount);
+  const tax = await taxForSeller(
+    sql,
+    tenant.companyId,
+    rows[0]!.seller_id,
+    money(amounts.reduce((a, n) => a + n, 0)),
+    { onlyPaid: true },
+  );
+  return { tax, splits: allocateTax(amounts, tax) };
+}
+
 async function settleSellerBatch(
   sql: Sql,
   tenant: Tenant,
   rows: PendingCommission[],
-  storeId: number | null | undefined,
+  pay: { method: CommissionPayMethod; storeId: number | null; registerId: number | null },
   header: Awaited<ReturnType<typeof companySlipHeader>>,
 ): Promise<CommissionSlipData> {
-  const seller = rows[0];
-  if (!seller) throw new Error("Nenhuma comissão pendente neste filtro.");
-  const amounts = rows.map((r) => r.amount);
-  const grossTotal = money(amounts.reduce((a, n) => a + n, 0));
-  const tax = await taxForSeller(sql, tenant.companyId, seller.seller_id, grossTotal, {
-    onlyPaid: true,
-  });
-  const splits = allocateTax(amounts, tax);
+  const seller = rows[0]!;
+  const { tax, splits } = await sellerPayout(sql, tenant, rows);
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!;
     const split = splits[i]!;
@@ -2432,6 +2467,7 @@ async function settleSellerBatch(
       update commissions set
         status = 'pago',
         paid_at = now(),
+        paid_method = ${pay.method},
         net_amount = ${cols.net}, tax_inss = ${cols.inss}, tax_irrf = ${cols.irrf},
         tax_iss = ${cols.iss}, tax_other = ${cols.other}, tax_breakdown = ${cols.json}::jsonb
       where id = ${row.id} and company_id = ${tenant.companyId} and status = 'pendente'
@@ -2445,84 +2481,49 @@ async function settleSellerBatch(
       : n > 1
         ? ` · ${n} lançamentos`
         : "";
+  const description = `Comissão líquida ${who}${saleBit}`;
   /*
-    O recibo que sai daqui pede assinatura ("Recebi o líquido acima") --
-    isto paga o vendedor em dinheiro, na hora, do caixa aberto da loja. Mas
-    so gravava `expenses` (account_kind 'caixa', nunca lido em lugar
-    nenhum), nunca `cash_movements` -- o `expectedCash` do fechamento (ver
-    loadOpenRegister) so soma `cash_movements`, entao o dinheiro que saiu
-    de verdade da gaveta nunca entrava na conta. Reproduzido ao vivo:
-    caixa com fundo R$500 + venda de R$100 (esperado R$600), comissão de
-    R$5 paga em dinheiro, `cash_movements` do registro continuava com UMA
-    linha so (a venda) -- o fechamento ia cobrar R$600 de uma gaveta com
-    R$595, uma falta fantasma todo dia em que se paga comissão em
-    especie. Mesma logica de `cashMoveFn` (sangria manual): se houver
-    caixa aberto na loja, lança sangria pelo mesmo valor de cada despesa
-    gerada aqui -- liquido pro vendedor, imposto retido separado (o
-    imposto tambem sai fisicamente da gaveta, so muda de bolso dentro da
-    loja). Tipo `sangria_liquidacao`, nao `sangria` pura: conta pro
-    `expectedCash` do fechamento (que soma os dois tipos, ver
-    loadOpenRegister) mas fica de fora do somatorio de `cashflowFn`, que
-    ja conta este mesmo valor via `expenses` -- `sangria` lá ia duplicar.
-    Sem caixa aberto na loja (comissao paga fora do expediente,
-    ou loja nao informada), nao ha o que ajustar -- mesmo padrao do
-    `if (reg)` em `checkoutFn`.
+    So em dinheiro sai da gaveta, e so o LIQUIDO: e o que a pessoa recebe e
+    assina no recibo. O imposto retido continua na loja ate a guia ser paga;
+    lancar a saida dele aqui fazia o fechamento acusar sobra.
+
+    Tipo `sangria_liquidacao`, nao `sangria` pura: conta pro `expectedCash` do
+    fechamento (ver loadOpenRegister) mas fica de fora do `cashflowFn`, que ja
+    soma este mesmo valor via `expenses`.
   */
-  const [openReg] = storeId
-    ? await sql<{ id: number }>`
-        select id from cash_registers
-         where company_id = ${tenant.companyId} and store_id = ${storeId} and status = 'open'
-         order by opened_at desc limit 1
-         for share
-      `
-    : [];
-  await sql`
-    insert into expenses (company_id, store_id, description, category, amount, spent_at, account_kind, user_id)
-    values (
-      ${tenant.companyId}, ${storeId ?? null},
-      ${"Comissão líquida " + who + saleBit},
-      'Folha', ${tax.net}, ${ymdLocal()},
-      'caixa', ${tenant.userId}
-    )
-  `;
-  if (openReg) {
-    await sql`
+  let cashMovementId: number | null = null;
+  if (pay.registerId != null) {
+    const [mov] = await sql<{ id: number }>`
       insert into cash_movements (company_id, store_id, register_id, user_id, type, method, amount, description)
-      values (
-        ${tenant.companyId}, ${storeId}, ${openReg.id}, ${tenant.userId}, 'sangria_liquidacao', 'dinheiro', ${tax.net},
-        ${"Comissão líquida " + who + saleBit}
-      )
+      values (${tenant.companyId}, ${pay.storeId}, ${pay.registerId}, ${tenant.userId},
+              'sangria_liquidacao', 'dinheiro', ${tax.net}, ${description})
+      returning id
     `;
+    cashMovementId = mov!.id;
   }
+  await sql`
+    insert into expenses (company_id, store_id, description, category, amount, spent_at, user_id, method, cash_movement_id, origin)
+    values (${tenant.companyId}, ${pay.storeId}, ${description}, 'Folha', ${tax.net}, ${ymdLocal()},
+            ${tenant.userId}, ${pay.method}, ${cashMovementId}, 'comissao')
+  `;
   if (tax.totalTax > 0.009) {
     await sql`
-      insert into expenses (company_id, store_id, description, category, amount, spent_at, account_kind, user_id)
-      values (
-        ${tenant.companyId}, ${storeId ?? null},
-        ${"Retenção INSS/IRRF/ISS · " + who + saleBit},
-        'Impostos', ${tax.totalTax}, ${ymdLocal()},
-        'caixa', ${tenant.userId}
-      )
+      insert into expenses (company_id, store_id, description, category, amount, spent_at, user_id, origin)
+      values (${tenant.companyId}, ${pay.storeId}, ${`Retenção INSS/IRRF/ISS · ${who}${saleBit}`},
+              'Impostos', ${tax.totalTax}, ${ymdLocal()}, ${tenant.userId}, 'comissao')
     `;
-    if (openReg) {
-      await sql`
-        insert into cash_movements (company_id, store_id, register_id, user_id, type, method, amount, description)
-        values (
-          ${tenant.companyId}, ${storeId}, ${openReg.id}, ${tenant.userId}, 'sangria_liquidacao', 'dinheiro', ${tax.totalTax},
-          ${"Retenção INSS/IRRF/ISS · " + who + saleBit}
-        )
-      `;
-    }
   }
   await audit(sql, tenant, "pay", "commission", n === 1 ? seller.id : null, null, {
     count: n,
     amount: tax.gross,
     net: tax.net,
     tax: tax.totalTax,
+    method: pay.method,
     sellerId: seller.seller_id,
   });
   return {
     paidAt: new Date().toISOString(),
+    paidMethod: pay.method,
     sellerName: who,
     sellerDocument: seller.seller_document,
     sellerPhone: seller.seller_phone,
@@ -2541,61 +2542,108 @@ async function settleSellerBatch(
   };
 }
 
-export const payCommissionFn = createServerFn({ method: "POST" })
+/**
+ * O que a tela mostra antes de confirmar. O liquido gravado na venda nao serve:
+ * o imposto e refeito no pagamento (a faixa do mes conta so o que ja foi pago),
+ * e em dinheiro este e o numero que a pessoa separa na gaveta.
+ */
+export const previewCommissionPaymentFn = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((d: { id: number; storeId?: number | null }) => d)
+  .validator((d: CommissionTarget & { storeId?: number | null }) => d)
   .handler(async ({ context, data }) => {
     const { sql, tenant } = await requireTenant(context.userId);
     assertCan(tenant.role, "finance.write");
-    await assertStoreOptional(sql, tenant, data.storeId);
-    /*
-      Pagamento inteiro numa transacao, com as comissoes travadas (`for
-      update` no loadPendingCommissions). Solto, dois cliques em Pagar
-      carregavam as mesmas pendentes: o `status = 'pendente'` do update
-      impedia virar duas vezes, mas as DESPESAS e o recibo saiam em dobro --
-      folha contada duas vezes e um segundo recibo pra pagar de novo. E uma
-      falha entre o update e o insert deixava comissao paga sem despesa.
-    */
-    return sql.transaction(async (sql) => {
-      const pending = await loadPendingCommissions(sql, tenant, undefined, [data.id]);
-      if (!pending.length) {
-        const [row] = await sql<{ status: string }>`
-          select status from commissions where id = ${data.id} and company_id = ${tenant.companyId}
-        `;
-        if (!row) throw new Error("Comissão não encontrada.");
-        throw new Error("Só comissões pendentes podem ser pagas.");
-      }
-      const header = await companySlipHeader(sql, tenant.companyId);
-      const slip = await settleSellerBatch(sql, tenant, pending, data.storeId, header);
-      return dump({ ok: true, net: slip.tax.net, amount: slip.tax.gross, slips: [slip] });
-    });
+    const storeId = scopeStore(tenant, data.storeId);
+    await assertStoreOptional(sql, tenant, storeId);
+    const pending = await loadPendingCommissions(sql, tenant, data, false);
+    const sellers: { name: string; net: number }[] = [];
+    for (const rows of groupBySeller(pending)) {
+      const { tax } = await sellerPayout(sql, tenant, rows);
+      sellers.push({ name: rows[0]!.seller_name, net: tax.net });
+    }
+    const [register] = await sql<{ id: number }>`
+      select id from cash_registers
+       where company_id = ${tenant.companyId} and store_id = ${storeId} and status = 'open'
+       limit 1
+    `;
+    return {
+      count: pending.length,
+      saleNumber: pending.length === 1 ? pending[0]!.sale_number : null,
+      sellers,
+      gross: money(pending.reduce((a, r) => a + r.amount, 0)),
+      net: money(sellers.reduce((a, s) => a + s.net, 0)),
+      storeId,
+      storeName: tenant.stores.find((s) => s.id === storeId)?.name ?? "",
+      registerOpen: register != null,
+    };
   });
+
+type CommissionPayment = {
+  method: string;
+  /** Loja que paga: a despesa nasce nela e, em dinheiro, sai do caixa dela. */
+  storeId?: number | null;
+  /** Liquido que a tela mostrou. */
+  net: number;
+};
+
+/*
+  Pagamento inteiro numa transacao, com as comissoes travadas (`for
+  update` no loadPendingCommissions). Solto, dois cliques em Pagar
+  carregavam as mesmas pendentes: o `status = 'pendente'` do update
+  impedia virar duas vezes, mas as DESPESAS e o recibo saiam em dobro --
+  folha contada duas vezes e um segundo recibo pra pagar de novo. E uma
+  falha entre o update e o insert deixava comissao paga sem despesa, ou
+  metade dos vendedores paga.
+*/
+async function payCommissions(userId: string, target: CommissionTarget, data: CommissionPayment) {
+  const { sql, tenant } = await requireTenant(userId);
+  assertCan(tenant.role, "finance.write");
+  const { method } = data;
+  if (!isCommissionPayMethod(method)) throw new Error("Informe como foi pago.");
+  const storeId = scopeStore(tenant, data.storeId);
+  await assertStoreOptional(sql, tenant, storeId);
+  return sql.transaction(async (sql) => {
+    const pending = await loadPendingCommissions(sql, tenant, target, true);
+    let registerId: number | null = null;
+    if (method === "dinheiro") {
+      if (!storeId) throw new Error("Selecione a loja que está pagando em dinheiro.");
+      const [reg] = await sql<{ id: number }>`
+        select id from cash_registers
+         where company_id = ${tenant.companyId} and store_id = ${storeId} and status = 'open'
+         limit 1
+         for share
+      `;
+      if (!reg) throw new Error("Abra o caixa desta loja para pagar em dinheiro.");
+      registerId = reg.id;
+    }
+    const header = await companySlipHeader(sql, tenant.companyId);
+    const slips: CommissionSlipData[] = [];
+    for (const rows of groupBySeller(pending)) {
+      slips.push(
+        await settleSellerBatch(sql, tenant, rows, { method, storeId, registerId }, header),
+      );
+    }
+    const amount = money(slips.reduce((a, s) => a + s.tax.gross, 0));
+    const net = money(slips.reduce((a, s) => a + s.tax.net, 0));
+    // Uma venda ou devolucao com a janela aberta muda o valor, e isto nao se
+    // desfaz pela tela: so paga o que a pessoa confirmou.
+    if (net !== money(data.net)) {
+      throw new Error(
+        `O valor a pagar mudou para ${formatBRL(net)} enquanto esta janela estava aberta. Confira e confirme de novo.`,
+      );
+    }
+    return dump({ count: pending.length, amount, net, slips });
+  });
+}
+
+export const payCommissionFn = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((d: { id: number } & CommissionPayment) => d)
+  .handler(({ context, data }) => payCommissions(context.userId, { id: data.id }, data));
 
 export const payPendingCommissionsFn = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((d: { sellerId?: number; storeId?: number | null }) => d)
-  .handler(async ({ context, data }) => {
-    const { sql, tenant } = await requireTenant(context.userId);
-    assertCan(tenant.role, "finance.write");
-    await assertStoreOptional(sql, tenant, data.storeId);
-    // Mesma transacao+lock do payCommissionFn; aqui tambem evita pagar
-    // metade dos vendedores e parar no meio.
-    return sql.transaction(async (sql) => {
-      const pending = await loadPendingCommissions(sql, tenant, data.sellerId);
-      if (!pending.length) throw new Error("Nenhuma comissão pendente neste filtro.");
-      const header = await companySlipHeader(sql, tenant.companyId);
-      const groups = new Map<number, PendingCommission[]>();
-      for (const row of pending) {
-        const list = groups.get(row.seller_id) ?? [];
-        list.push(row);
-        groups.set(row.seller_id, list);
-      }
-      const slips: CommissionSlipData[] = [];
-      for (const group of groups.values()) {
-        slips.push(await settleSellerBatch(sql, tenant, group, data.storeId, header));
-      }
-      const amount = money(slips.reduce((a, s) => a + s.tax.gross, 0));
-      const net = money(slips.reduce((a, s) => a + s.tax.net, 0));
-      return dump({ ok: true, count: pending.length, amount, net, slips });
-    });
-  });
+  .validator((d: { sellerId?: number } & CommissionPayment) => d)
+  .handler(({ context, data }) =>
+    payCommissions(context.userId, { sellerId: data.sellerId }, data),
+  );

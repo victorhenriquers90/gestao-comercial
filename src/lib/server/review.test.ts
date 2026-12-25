@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { money } from "../tax.ts";
 import { createHarness, type Harness, type ServerCall } from "./testing/harness.ts";
 
 type Mod = Record<string, ServerCall>;
@@ -65,6 +66,17 @@ describe("servidor contra o banco de verdade", () => {
       reason: "teste",
       items: [{ saleItemId, quantity }],
     });
+  /** Como a tela: ve o valor e confirma ESSE valor. */
+  async function pagarComissao(
+    alvo: { id?: number; sellerId?: number },
+    method: string,
+    { loja = L1 as number | null, user = "dono" } = {},
+  ) {
+    const alvoNaLoja = { ...alvo, storeId: loja };
+    const { net } = await fin.previewCommissionPaymentFn!(user, alvoNaLoja);
+    const pagar = alvo.id != null ? fin.payCommissionFn! : fin.payPendingCommissionsFn!;
+    return pagar(user, { ...alvoNaLoja, method, net });
+  }
   const gaveta = async (loja = L1) => {
     const r = await fin.revealExpectedCashFn!("dono", { storeId: loja });
     return num(r.summary.cash.expectedCash);
@@ -205,17 +217,147 @@ describe("servidor contra o banco de verdade", () => {
     assert.equal((await fluxo()) - base, 0);
   });
 
-  it("despesa gerada por comissao nao e cancelada sozinha", async () => {
-    const s = await vender([{ v: await produto() }], { pago: 50, sellerId: seller });
-    const [c] = await h.admin<{ id: number }>("select id from commissions where sale_id = $1", [
-      s.id,
-    ]);
-    await fin.payCommissionFn!("dono", { id: c!.id, storeId: L1 });
-    const [d] = await h.admin<{ id: number }>("select id from expenses order by id desc limit 1");
-    await assert.rejects(
-      fin.cancelExpenseFn!("dono", { id: d!.id, reason: "teste" }),
-      /pagamento de uma comissão/,
-    );
+  describe("pagamento de comissao", () => {
+    let autonoma: number;
+    // R$ 200 vendidos por PIX (a gaveta so muda pelo pagamento): R$ 20 brutos.
+    async function comissao(loja = L1, sellerId = autonoma) {
+      const s = await vender([{ v: await produto(), q: 4 }], {
+        pago: 200,
+        method: "pix",
+        loja,
+        sellerId,
+      });
+      const [c] = await h.admin<{ id: number }>("select id from commissions where sale_id = $1", [
+        s.id,
+      ]);
+      return { id: c!.id, venda: s };
+    }
+    const despesas = () =>
+      h.admin<Record<string, unknown>>(
+        `select e.id, e.category, e.amount::float as amount, e.method, e.store_id,
+                m.amount::float as saida
+           from expenses e left join cash_movements m on m.id = e.cash_movement_id
+          where e.origin = 'comissao' order by e.id desc limit 2`,
+      );
+    const retrato = async (id: number) =>
+      (
+        await h.admin(
+          `select status, paid_method, (select count(*)::int from expenses) as despesas,
+                  (select count(*)::int from cash_movements) as movimentos
+             from commissions where id = $1`,
+          [id],
+        )
+      )[0];
+
+    before(async () => {
+      // Autonoma: a loja retem INSS e ISS, entao o liquido e menor que o bruto.
+      [{ id: autonoma }] = (await h.admin<{ id: number }>(
+        `insert into sellers (company_id, name, commission_pct, tax_regime)
+         values ($1, 'Autônoma', 10, 'autonomo') returning id`,
+        [C],
+      )) as [{ id: number }];
+    });
+
+    it("em dinheiro sai da gaveta so o liquido, e o fluxo conta uma vez", async () => {
+      const { id } = await comissao();
+      const fluxo = async () =>
+        num((await fin.cashflowFn!("dono", { storeId: L1, from: hoje, to: hoje })).closing);
+      const antes = { gaveta: await gaveta(), fluxo: await fluxo() };
+      const r = await pagarComissao({ id }, "dinheiro");
+      assert.equal(r.amount, 20);
+      assert.ok(r.net < 20, "sem retencao o teste nao prova nada");
+      assert.equal(money(antes.gaveta - (await gaveta())), r.net);
+      assert.equal(money(antes.fluxo - (await fluxo())), 20);
+      assert.equal(r.slips[0].paidMethod, "dinheiro");
+      const [imposto, liquido] = await despesas();
+      assert.deepEqual(
+        [liquido!.category, liquido!.method, liquido!.amount, liquido!.saida],
+        ["Folha", "dinheiro", r.net, r.net],
+      );
+      assert.deepEqual([imposto!.category, imposto!.method, imposto!.saida], ["Impostos", null, null]);
+    });
+
+    it("com o caixa fechado: PIX passa, dinheiro e recusado sem deixar nada pela metade", async () => {
+      const [pix, transferencia, especie] = [await comissao(L2), await comissao(L2), await comissao(L2)];
+      await fin.closeRegisterFn!("dono", { storeId: L2, counted: 0 });
+      const antes = await retrato(especie.id);
+      const tela = await fin.previewCommissionPaymentFn!("dono", { id: especie.id, storeId: L2 });
+      assert.equal(tela.registerOpen, false);
+      await assert.rejects(
+        pagarComissao({ id: especie.id }, "dinheiro", { loja: L2 }),
+        /Abra o caixa desta loja para pagar em dinheiro/,
+      );
+      assert.deepEqual(await retrato(especie.id), antes);
+
+      const { movimentos } = antes as { movimentos: number };
+      await pagarComissao({ id: pix.id }, "pix", { loja: L2 });
+      await pagarComissao({ id: transferencia.id }, "transferencia", { loja: L2 });
+      const depois = await retrato(pix.id);
+      assert.equal(depois!.paid_method, "pix");
+      assert.equal(depois!.movimentos, movimentos, "nada pode ter saido da gaveta");
+
+      await fin.openRegisterFn!("dono", { storeId: L2, amount: 100 });
+      const { net } = await pagarComissao({ id: especie.id }, "dinheiro", { loja: L2 });
+      assert.equal(await gaveta(L2), money(100 - net));
+      const { items } = await fin.listCommissionsFn!("dono", { sellerId: autonoma, status: "pago" });
+      const forma = (id: number) =>
+        items.find((i: { id: number }) => num(i.id) === id).paidMethod as string;
+      assert.deepEqual(
+        [pix, transferencia, especie].map((c) => forma(c.id)),
+        ["pix", "transferencia", "dinheiro"],
+      );
+    });
+
+    it("sem a forma, com cartao ou com outro valor, nao paga", async () => {
+      const { id, venda } = await comissao();
+      const pagar = (d: object) => fin.payCommissionFn!("dono", { id, storeId: L1, ...d });
+      const { net } = await fin.previewCommissionPaymentFn!("dono", { id, storeId: L1 });
+      await assert.rejects(pagar({ net }), /Informe como foi pago/);
+      await assert.rejects(pagar({ net, method: "credito" }), /Informe como foi pago/);
+      await assert.rejects(pagar({ method: "pix" }), /mudou para/);
+      // Uma peca devolvida com a janela aberta: o valor confirmado ja nao vale.
+      const antes = await gaveta();
+      await devolver(venda.id, venda.itens[0]!);
+      await assert.rejects(pagar({ net, method: "dinheiro" }), /mudou para/);
+      assert.equal(((await retrato(id)) as { status: string }).status, "pendente");
+      assert.equal(await gaveta(), antes);
+      assert.equal((await pagarComissao({ id }, "pix")).amount, 15);
+      await assert.rejects(pagarComissao({ id }, "pix"), /Só comissões pendentes/);
+    });
+
+    it("lote paga todos os vendedores numa forma so, cada um com o seu recibo", async () => {
+      await comissao();
+      await comissao(L1, seller);
+      const antes = await gaveta();
+      const tela = await fin.previewCommissionPaymentFn!("dono", { storeId: L1 });
+      const r = await pagarComissao({}, "dinheiro");
+      assert.equal(r.slips.length, 2);
+      assert.deepEqual([r.count, r.net], [tela.count, tela.net]);
+      assert.equal(money(antes - (await gaveta())), r.net);
+      await assert.rejects(pagarComissao({}, "pix"), /Nenhuma comissão pendente/);
+    });
+
+    it("quem e preso a uma loja paga so as dela, e a despesa nasce nela", async () => {
+      const [minha, outra] = [await comissao(), await comissao(L2)];
+      const daLoja = { user: "ger1", loja: null };
+      await assert.rejects(pagarComissao({ id: outra.id }, "pix", daLoja));
+      assert.equal((await pagarComissao({}, "pix", daLoja)).count, 1);
+      assert.equal(((await retrato(minha.id)) as { status: string }).status, "pago");
+      assert.equal(((await retrato(outra.id)) as { status: string }).status, "pendente");
+      assert.deepEqual((await despesas()).map((d) => d.store_id), [L1, L1]);
+      await assert.rejects(pagarComissao({ id: outra.id }, "pix", { user: "op" }), /Sem permissão/);
+    });
+
+    it("a despesa gerada nao e cancelada sozinha, nem a do liquido nem a do imposto", async () => {
+      await pagarComissao({ id: (await comissao()).id }, "pix");
+      for (const d of await despesas()) {
+        await assert.rejects(
+          fin.cancelExpenseFn!("dono", { id: d.id, reason: "teste" }),
+          /pagamento de uma comissão/,
+          String(d.category),
+        );
+      }
+    });
   });
 
   it("gerente preso a uma loja nao le nem mexe na outra", async () => {

@@ -205,6 +205,17 @@ export function isReceiptMethod(v: unknown): v is ReceiptMethod {
   return typeof v === "string" && (RECEIPT_METHODS as readonly string[]).includes(v);
 }
 
+/** Como a loja paga comissao: em maos ou na conta da pessoa, nunca no cartao. */
+export const COMMISSION_PAY_METHODS = [
+  "dinheiro",
+  "pix",
+  "transferencia",
+] as const satisfies readonly ReceiptMethod[];
+export type CommissionPayMethod = (typeof COMMISSION_PAY_METHODS)[number];
+export function isCommissionPayMethod(v: unknown): v is CommissionPayMethod {
+  return typeof v === "string" && (COMMISSION_PAY_METHODS as readonly string[]).includes(v);
+}
+
 export const CASH_ACCOUNT_KINDS = ["caixa", "banco", "pix", "cartao", "carteira"] as const;
 export const CASH_ACCOUNT_LABELS: Record<string, string> = {
   caixa: "Caixa",

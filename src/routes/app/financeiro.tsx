@@ -996,20 +996,23 @@ function FinanceiroPage() {
                     <Td>{String(e.category ?? "—")}</Td>
                     <Td className="tabular col-num">{formatBRL(num(e.amount))}</Td>
                     <TdActions>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          pedirCancelamento({
-                            kind: "despesa",
-                            id: num(e.id),
-                            label: String(e.description),
-                            dinheiro: e.cash_movement_id != null,
-                          })
-                        }
-                      >
-                        Cancelar despesa
-                      </Button>
+                      {/* A de comissao o servidor recusa: a comissao continuaria paga. */}
+                      {e.origin === "comissao" ? null : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            pedirCancelamento({
+                              kind: "despesa",
+                              id: num(e.id),
+                              label: String(e.description),
+                              dinheiro: e.cash_movement_id != null,
+                            })
+                          }
+                        >
+                          Cancelar despesa
+                        </Button>
+                      )}
                     </TdActions>
                   </tr>
                 ))}
