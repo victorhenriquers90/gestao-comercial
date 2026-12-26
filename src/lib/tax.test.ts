@@ -11,6 +11,9 @@ import {
   issSellerHint,
   money,
   resolveTaxProfile,
+  slipBlocked,
+  slipTitle,
+  TAX_REGIMES,
   type TaxProfile,
 } from "./tax.ts";
 
@@ -274,5 +277,21 @@ describe("allocateTax", () => {
     for (const row of rows) {
       assert.ok(row.net >= 0, `net went negative: ${JSON.stringify(row)}`);
     }
+  });
+});
+
+describe("commission receipt", () => {
+  it("comes out only for a paid commission", () => {
+    assert.equal(slipBlocked("pago"), null);
+    for (const status of ["pendente", "cancelado", "parcial", ""]) {
+      assert.ok(slipBlocked(status), `recibo saiu com situação "${status}"`);
+    }
+  });
+
+  it("never titles a simulation as a receipt", () => {
+    for (const regime of TAX_REGIMES) {
+      assert.doesNotMatch(slipTitle(regime, true), /recibo/i);
+    }
+    assert.equal(slipTitle("autonomo"), "RPA — Recibo de pagamento a autônomo");
   });
 });

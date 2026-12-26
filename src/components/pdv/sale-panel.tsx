@@ -1,5 +1,5 @@
 import { CircleCheck, MessageSquareText, Pause, Percent, Play, UserRound, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Select } from "@/components/ui/select";
@@ -51,27 +51,15 @@ export type SalePanelProps = {
  * Finalizar e a unica acao solida. Secoes separadas por filete, nao por
  * caixas -- caixa dentro de caixa era o que dava cara de rascunho.
  */
-export function SalePanel(p: SalePanelProps) {
+export function SalePanel(
+  p: SalePanelProps & {
+    /** "Cancelar esta venda?" aberta. Mora na tela, que fecha com Esc e devolve o foco a busca. */
+    cancelOpen: boolean;
+    onCancelOpen: (open: boolean) => void;
+  },
+) {
   const vazio = p.summary.lines === 0;
   const [notasAbertas, setNotasAbertas] = useState(false);
-  const [confirmarCancelar, setConfirmarCancelar] = useState(false);
-
-  /*
-    Nao e um Dialog do Radix (so um bloco inline que troca o botao de
-    lugar), entao nao herda o Escape que todo OUTRO dialogo do PDV
-    fecha com -- pdv.tsx tem seu proprio handler de Escape na window,
-    mas esse so cobre os dialogos de verdade (F4/F6/F8 etc.), nao este
-    estado local daqui. Sem isto, "Cancelar venda" era o unico "sim/nao"
-    do PDV que Escape nao fechava.
-  */
-  useEffect(() => {
-    if (!confirmarCancelar) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setConfirmarCancelar(false);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [confirmarCancelar]);
 
   const podeFinalizar = !vazio && p.registerOpen && !p.busy;
   const motivoBloqueio = !p.registerOpen ? "Caixa fechado" : vazio ? "Adicione um produto" : null;
@@ -322,7 +310,7 @@ export function SalePanel(p: SalePanelProps) {
         ) : null}
 
         <div className="flex min-h-8 items-center justify-center">
-          {confirmarCancelar ? (
+          {p.cancelOpen ? (
             <div
               className="flex items-center gap-2 text-sm"
               role="alertdialog"
@@ -333,10 +321,11 @@ export function SalePanel(p: SalePanelProps) {
                   ordem que ConfirmBar (shared.tsx) ja usa em todo o
                   back-office; aqui estava invertido. */}
               <Button
+                autoFocus
                 size="sm"
                 variant="ghost"
                 className="h-8 rounded-md"
-                onClick={() => setConfirmarCancelar(false)}
+                onClick={() => p.onCancelOpen(false)}
               >
                 Não
               </Button>
@@ -345,7 +334,7 @@ export function SalePanel(p: SalePanelProps) {
                 variant="destructive"
                 className="h-8 rounded-md"
                 onClick={() => {
-                  setConfirmarCancelar(false);
+                  p.onCancelOpen(false);
                   p.onCancel();
                 }}
               >
@@ -357,7 +346,7 @@ export function SalePanel(p: SalePanelProps) {
               type="button"
               className="rounded-xs px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
               disabled={vazio}
-              onClick={() => setConfirmarCancelar(true)}
+              onClick={() => p.onCancelOpen(true)}
             >
               Cancelar venda
             </button>

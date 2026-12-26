@@ -84,6 +84,8 @@ export function CustomerDialog(p: Props) {
                 onChange={(e) => p.onCpf(maskBrDoc(e.target.value))}
                 className="h-11 rounded-md pl-9 text-base tabular"
                 autoFocus
+                // Ha quem traga o CPF em codigo de barras: aqui o leitor digita mesmo.
+                data-accepts-scan
               />
             </div>
             <p className="text-xs text-muted-foreground">

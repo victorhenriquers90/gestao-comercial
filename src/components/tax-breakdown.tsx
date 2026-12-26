@@ -34,7 +34,7 @@ export function TaxBreakdown({
           ))
         )}
         <div className="flex items-baseline justify-between border-t border-border pt-2">
-          <span className="font-medium">Líquido a pagar</span>
+          <span className="font-medium">Líquido</span>
           <span className="tabular text-lg font-semibold text-success">{formatBRL(tax.net)}</span>
         </div>
         {tax.employerCost > tax.gross + 0.009 ? (

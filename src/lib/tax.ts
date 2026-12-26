@@ -133,13 +133,26 @@ export function issSellerHint(
   return "Sem ISS";
 }
 
-
-export function slipTitle(regime: TaxRegime): string {
+/** Titulo do papel. A simulacao nunca se chama recibo: ninguem recebeu nada. */
+export function slipTitle(regime: TaxRegime, preview = false): string {
+  if (preview) return "Simulação de comissão";
   if (regime === "clt") return "Demonstrativo de comissão";
   if (regime === "autonomo") return "RPA — Recibo de pagamento a autônomo";
   if (regime === "pj") return "Recibo de pagamento a PJ";
   if (regime === "mei") return "Recibo de pagamento a MEI";
   return "Recibo de comissão";
+}
+
+/**
+ * Por que o recibo de comissao nao sai; null quando sai.
+ *
+ * O papel diz "Recebi o liquido acima" e tem linha para assinar, entao so
+ * existe para comissao paga. Situacao desconhecida tambem fica de fora.
+ */
+export function slipBlocked(status: string): string | null {
+  if (status === "pago") return null;
+  if (status === "cancelado") return "Comissão cancelada: não será paga e não tem recibo.";
+  return "O recibo sai depois do pagamento.";
 }
 
 export function resolveTaxProfile(input: {

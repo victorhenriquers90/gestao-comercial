@@ -18,6 +18,7 @@ import { Receipt } from "@/components/receipt";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { openWindow } from "@/hooks/use-scanner";
 import { pageTitle } from "@/lib/constants";
 import { formatBRL } from "@/lib/format";
 
@@ -114,6 +115,16 @@ function PdvScreen() {
   const lineDiscountTarget = priced.find((l) => l.variantId === lineDiscountFor) ?? null;
 
   /*
+    "Cancelar esta venda?" nao e janela: fica no cupom, e da para seguir a venda
+    sem responder. Por isso conta a parte de `algumDialogo`.
+  */
+  const [cancelOpen, setCancelOpen] = useState(false);
+  function perguntarCancelar(open: boolean) {
+    setCancelOpen(open);
+    if (!open) searchRef.current?.focus();
+  }
+
+  /*
     O cupom so existe com a tela aberta: sair no meio da venda apagava tudo sem
     avisar. Vale pra qualquer saida -- Voltar, aviso do sino, voltar do
     navegador. Fechar ou recarregar a janela tambem pergunta, com o texto do
@@ -140,12 +151,10 @@ function PdvScreen() {
   }
 
   /*
-    Fechou o ultimo dialogo: foco volta pra busca, pronto pro proximo bipe.
-    O Radix devolve o foco ao botao que ABRIU o dialogo (DialogTrigger), e
-    aqui eles abrem por atalho (F4/F6/F8/%) ou por botao comum -- sem
-    trigger, o foco caia no <body> e o proximo codigo lido pelo leitor de
-    barras se perdia. So no desktop: no tablet, focar a busca abriria o
-    teclado da tela a cada dialogo fechado.
+    Fechou o ultimo dialogo: foco na busca, que e onde se digita o nome do
+    produto e onde o cupom responde a setas, + e Del. No resto do sistema ele
+    volta a quem ABRIU a janela (`useReturnFocus`). So no desktop: no tablet,
+    focar a busca abriria o teclado da tela a cada dialogo fechado.
   */
   const algumDialogo =
     custOpen ||
@@ -194,19 +203,9 @@ function PdvScreen() {
       // Escape continua passando (fecha o que estiver aberto), mas os atalhos
       // de acao ficam suspensos enquanto houver dialogo aberto. Sem isto o
       // handler escuta no window inteiro e dispara POR TRAS do modal: um F10
-      // por reflexo FINALIZAVA a venda com o pedido de CPF aberto.
-      //
-      // `[role="alertdialog"]` sem `[data-state="open"]` de proposito: e o
-      // "Cancelar venda?" do SalePanel (sale-panel.tsx), um <div> condicional
-      // que so existe no DOM enquanto a confirmacao esta mesmo aberta (ao
-      // contrario de um Dialog/AlertDialog do Radix, que fica montado e so
-      // troca `data-state`). Sem isto, F10 continuava funcionando por baixo
-      // da pergunta "Cancelar esta venda?" -- um reflexo finalizava a venda
-      // que o operador estava no meio de desistir.
-      const dialogoAberto =
-        document.querySelector('[role="dialog"][data-state="open"]') !== null ||
-        document.querySelector('[role="alertdialog"]') !== null;
-      if (dialogoAberto && e.key !== "Escape") return;
+      // por reflexo FINALIZAVA a venda com o pedido de CPF aberto, ou com a
+      // pergunta "Cancelar esta venda?" na tela.
+      if (openWindow() && e.key !== "Escape") return;
       // Tecla segurada repete a cada ~30ms: F10 um pouco mais longo
       // finalizava a mesma venda varias vezes antes da primeira voltar.
       if (e.repeat && /^F\d{1,2}$/.test(e.key)) {
@@ -236,6 +235,7 @@ function PdvScreen() {
         setCustOpen(false);
         setReceiptOpen(false);
         setHeldOpen(false);
+        if (cancelOpen) perguntarCancelar(false);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -297,6 +297,7 @@ function PdvScreen() {
           storeId={activeStore}
           onPick={add}
           onEmptyKeyDown={onCartKey}
+          focusOnScan
         />
 
         <CartTable
@@ -340,6 +341,8 @@ function PdvScreen() {
         heldCount={held.data?.total ?? 0}
         onHold={() => void holdCart()}
         onHeld={() => setHeldOpen(true)}
+        cancelOpen={cancelOpen}
+        onCancelOpen={perguntarCancelar}
         onCancel={cancelarVenda}
         onFinish={() => void finish()}
         busy={busy}

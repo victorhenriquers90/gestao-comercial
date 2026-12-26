@@ -51,7 +51,6 @@ function PdvTabletScreen() {
   const pdv = usePdvSale();
   const {
     activeStore,
-    searchRef,
     online,
     cart,
     priced,
@@ -173,7 +172,9 @@ function PdvTabletScreen() {
           </form>
         ) : null}
 
-        <ProductSearch ref={searchRef} storeId={activeStore} onPick={add} />
+        {/* Sem `ref`: ao concluir, guardar ou cancelar, a venda poria o foco na busca, e
+            aqui isso abre o teclado da tela. O bipe entra esteja o foco onde estiver. */}
+        <ProductSearch storeId={activeStore} onPick={add} />
 
         <TouchCartTable
           lines={priced}

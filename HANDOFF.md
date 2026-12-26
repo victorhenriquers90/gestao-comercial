@@ -10924,10 +10924,74 @@ inclusive — a conversão lá foi verificada instância por instância (12/12 e
      agora tem. O servidor recusa cancelá-la sozinha e o Financeiro não mostra o
      botão.
 
-     **Achado e não mexido**: o recibo para assinar ("Recebi o líquido acima")
-     também sai para comissão cancelada (botão "Recibo") e pendente ("Comissão
-     líquida" → "Imprimir recibo"). E cancelar a venda não estorna comissão já
-     paga: decisão do dono, em aberto.
+     **Em aberto, decisão do dono**: cancelar a venda não estorna comissão já
+     paga. (O recibo que saía para comissão não paga foi resolvido no item 223.)
+
+223. **Recibo só para comissão paga (2026-12-24, pedido do dono).** O papel diz
+     "Recebi o líquido acima" e tem linha para assinar, mas saía também para
+     comissão cancelada (botão "Recibo") e pendente ("Comissão líquida" →
+     "Imprimir recibo"). E a prévia do simulador, com qualquer valor digitado,
+     saía com o título "Recibo de comissão" e a linha de assinatura.
+
+     **Regra** (`slipBlocked`, em `tax.ts`): só `pago` libera. Qualquer outra
+     situação, mesmo uma que ainda não exista, devolve o motivo, que aparece no
+     lugar do botão. A segunda via só nasce em `paidSlip`, em `vendedores.tsx`.
+
+     **A prévia não é recibo**: título "Simulação de comissão", o regime numa
+     linha e nada para assinar.
+
+     `TaxBreakdown` dizia "Líquido a pagar" até em comissão cancelada ou já paga;
+     agora diz só "Líquido". A janela de pagamento continua "Líquido a pagar".
+
+224. **O foco do teclado volta ao fechar uma janela (2026-12-25, pedido do
+     dono).** Fora do PDV, ele caía no `<body>` ao fechar qualquer janela, e
+     quem usa o teclado recomeçava do topo da página. O Radix só o devolve ao
+     `DialogTrigger`, e aqui as janelas abrem por estado (`<Dialog open=…>`).
+
+     **Regra** (`return-focus.ts`, testada; `useReturnFocus` a liga em
+     `dialog.tsx`, `sheet.tsx` e `alert-dialog.tsx`): volta a quem abriu.
+     Quem abriu saiu da tela (comissão paga, despesa cancelada)? Vai ao mesmo
+     botão da linha que ficou no lugar. Não sobrou botão? Fica na linha ou no
+     cartão. Aberta pela busca geral, vai para `#conteudo`. **Janela nova não
+     precisa fazer nada**, desde que use um desses três arquivos.
+
+     **Gravar fecha a janela antes de a lista atualizar.** O foco voltava certo
+     e, 32 ms depois, a lista tirava o botão da tela (receber pedido, excluir
+     meta, cancelar conta). Por isso um `MutationObserver` procura de novo, até
+     a primeira tecla ou clique.
+
+     **O PDV do computador é exceção, de propósito:** o foco vai à busca
+     (`algumDialogo`, em `pdv.tsx`), que é onde se digita o nome do produto e
+     onde o cupom responde a setas, + e Del. Vale também para "Cancelar esta
+     venda?", que não é janela: o estado dela subiu do `SalePanel` para a tela.
+     No tablet volta a quem abriu, como no resto do sistema.
+
+225. **O bipe entra esteja o foco onde estiver (2026-12-26, pedido do dono).**
+     O leitor é um teclado: digita o código em quem tem o foco e aperta Enter.
+     Medido antes: com o foco no "+", somava o item anterior; na quantidade,
+     virava 7.891.000.000.069 unidades; no pagamento aberto, código de 8
+     dígitos **concluía a venda**; etiqueta com SKU trocava o vendedor pela
+     letra ("C" de `CAF-040` escolhia a Camila) e levava a comissão junto.
+
+     **Regra** (`scanner.ts`, testada; `useScanner` a liga em `ProductSearch`,
+     ou seja, nas duas telas): fora de campo, texto + Enter é código. Num campo
+     conta o ritmo: 6 teclas a até 80 ms, ou 3 a até 35 ms. O campo volta ao que
+     tinha antes e o Enter não aperta nada. Cada código é procurado sozinho, em
+     fila: antes dois bipes seguidos emendavam na busca.
+
+     **Janela ou pergunta aberta recusa o bipe, com aviso**, e nada é incluído
+     nem confirmado. O mesmo com a venda sendo gravada (`add`, em
+     `use-pdv-sale.ts`): o item aparecia no cupom e sumia sem ser cobrado.
+     Campo que deve receber o leitor leva `data-accepts-scan` (hoje, só o CPF
+     na nota).
+
+     **No tablet a busca não recebe `ref`**, para a venda não pôr o foco nela e
+     abrir o teclado da tela. No seletor de loja, letra com a lista fechada não
+     troca a loja, porque no PDV a troca cancela a venda.
+
+     **Limite:** leitor lento (mais de 35 ms por tecla) com código de menos de 6
+     caracteres, num campo, não se distingue de gente digitando. Falta conferir
+     com um leitor físico, no computador e no tablet.
 
 ## Como a próxima IA deve trabalhar
 

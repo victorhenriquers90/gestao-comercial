@@ -244,6 +244,11 @@ function StorePicker({ tenant }: { tenant: Tenant }) {
         className="w-full min-w-0 border-border bg-background pl-9"
         value={current ?? ""}
         onChange={(e) => setStoreId(Number(e.target.value))}
+        // Com a lista fechada, letra nao troca a loja: seria o leitor de etiquetas com
+        // o foco esquecido aqui, e no PDV a troca cancela a venda em andamento.
+        onKeyDown={(e) => {
+          if (/^\S$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
+        }}
         aria-label="Loja"
       >
         {tenant.stores.map((s) => (

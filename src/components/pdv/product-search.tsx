@@ -1,10 +1,21 @@
 import { PackageSearch, Search, TriangleAlert } from "lucide-react";
-import { forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { toast } from "sonner";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
+import { openWindow, useScanner } from "@/hooks/use-scanner";
 import { labelTileStyle } from "@/lib/chart";
 import { formatBRL } from "@/lib/format";
 import { SEM_PERMISSAO } from "@/lib/permissions";
+import { scannedProduct } from "@/lib/scanner";
 import { searchPosFn } from "@/lib/server/catalog";
 import { cn } from "@/lib/utils";
 import type { Hit } from "./sale-model";
@@ -20,6 +31,8 @@ type Props = {
    * pode ser atalho enquanto se digita.
    */
   onEmptyKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
+  /** Bipou com o foco em outro lugar: ele vem pra busca. No tablet nao: abriria o teclado da tela. */
+  focusOnScan?: boolean;
   disabled?: boolean;
 };
 
@@ -32,7 +45,7 @@ type Props = {
  * tarde inteira -- ficava espremida num canto com um item visivel.
  */
 export const ProductSearch = forwardRef<HTMLInputElement, Props>(function ProductSearch(
-  { storeId, onPick, onEmptyKeyDown, disabled },
+  { storeId, onPick, onEmptyKeyDown, focusOnScan, disabled },
   ref,
 ) {
   const [q, setQ] = useState("");
@@ -41,11 +54,66 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
   const [active, setActive] = useState(0);
   const [aberto, setAberto] = useState(false);
   const [semPermissao, setSemPermissao] = useState(false);
+  /** Codigo bipado que ainda espera a resposta do servidor. */
+  const [lendo, setLendo] = useState<string | null>(null);
   const listId = useId();
   const seq = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => inputRef.current!, []);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+
+  /*
+    Leitor de codigo de barras: o produto entra esteja o foco onde estiver. Cada
+    codigo e procurado por conta propria, na ordem em que chegou, sem passar pelo
+    campo -- la o segundo bipe emendava no primeiro, se a resposta demorasse ou se
+    o codigo nao fosse cadastrado, e nenhum dos dois entrava.
+  */
+  const fila = useRef(Promise.resolve());
+  useScanner((codigo) => {
+    if (openWindow()) {
+      toast.warning("O produto não entrou na venda. Feche o que está aberto e leia o código de novo.", {
+        id: "bipe-recusado",
+      });
+      return;
+    }
+    // Tirar o foco do campo confirma o que a pessoa escreveu nele (a quantidade).
+    if (focusOnScan) inputRef.current?.focus();
+    else if (document.activeElement !== inputRef.current) document.getElementById("conteudo")?.focus();
+    setQ("");
+    fila.current = fila.current.then(() => procurar(codigo));
+  });
+
+  async function procurar(codigo: string) {
+    setLendo(codigo);
+    let hit: Hit | undefined;
+    try {
+      hit = scannedProduct(await searchPosFn({ data: { q: codigo, storeId } }), codigo);
+    } catch {
+      // Sem conexao ou sem permissao: a busca, logo abaixo, tenta de novo e explica.
+    }
+    setLendo(null);
+    if (hit) {
+      onPickRef.current(hit);
+    } else if (!inputRef.current?.value) {
+      setQ(codigo);
+      setAberto(true);
+    } else {
+      toast.error(`O código ${codigo} não entrou na venda. Leia de novo.`);
+    }
+  }
+
+  // Com o foco em outro lugar, a lista que o bipe abriu nao recebe o blur que a fecha.
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setAberto(false);
+    };
+    document.addEventListener("pointerdown", fora);
+    return () => document.removeEventListener("pointerdown", fora);
+  }, [aberto]);
 
   useEffect(() => {
     const termo = q.trim();
@@ -126,11 +194,11 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
   const mostrarPainel = aberto && termo.length > 0 && status !== "idle";
 
   return (
-    <div className="pdv-search">
+    <div ref={rootRef} className="pdv-search">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted-foreground" />
         <input
-          ref={ref}
+          ref={inputRef}
           type="text"
           role="combobox"
           aria-expanded={mostrarPainel}
@@ -142,7 +210,7 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
           spellCheck={false}
           disabled={disabled}
           value={q}
-          placeholder="Código de barras, SKU ou nome do produto"
+          placeholder={lendo ? `Buscando ${lendo}…` : "Código de barras, SKU ou nome do produto"}
           className="pdv-search-input"
           onChange={(e) => {
             setQ(e.target.value);
@@ -153,7 +221,7 @@ export const ProductSearch = forwardRef<HTMLInputElement, Props>(function Produc
           onKeyDown={onKeyDown}
         />
         <span className="absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-2">
-          {status === "loading" ? <Spinner className="size-4" /> : null}
+          {status === "loading" || lendo ? <Spinner className="size-4" /> : null}
           <Kbd>F2</Kbd>
         </span>
       </div>

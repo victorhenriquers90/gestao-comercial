@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { RECEIPT_METHOD_LABELS, type CommissionPayMethod } from "@/lib/constants";
 import { formatBRL, formatDateTime, formatDoc } from "@/lib/format";
-import { slipTitle, type TaxRegime, type TaxResult } from "@/lib/tax";
+import { slipTitle, TAX_REGIME_LABELS, type TaxRegime, type TaxResult } from "@/lib/tax";
 
 export type CommissionSlipSale = {
   saleNumber: number | null;
@@ -35,7 +35,7 @@ export function CommissionSlip({
   onClose?: () => void;
   preview?: boolean;
 }) {
-  const title = slipTitle(data.regime);
+  const title = slipTitle(data.regime, preview);
   // Sem fallback pro nome do software -- mesmo motivo do receipt.tsx.
   const company = data.companyName || "";
   const city = [data.companyCity, data.companyState].filter(Boolean).join(" / ");
@@ -62,6 +62,7 @@ export function CommissionSlip({
         <hr className="my-2 border-dashed border-black/40" />
         <p className="text-center font-semibold uppercase">{title}</p>
         <p>{formatDateTime(data.paidAt)}</p>
+        {preview ? <p>Regime: {TAX_REGIME_LABELS[data.regime]}</p> : null}
         <p>Vendedor: {data.sellerName}</p>
         {data.sellerDocument ? <p>CPF/CNPJ {formatDoc(data.sellerDocument)}</p> : null}
         {data.sellerPhone ? <p>Tel. {data.sellerPhone}</p> : null}
@@ -106,11 +107,15 @@ export function CommissionSlip({
           </p>
         ) : null}
         <hr className="my-2 border-dashed border-black/40" />
-        <p className="mt-6 text-center">______________________________</p>
-        <p className="text-center">{data.sellerName}</p>
-        <p className="mt-2 text-center">
-          {preview ? "Simulação — conferência, sem valor de recibo." : "Recebi o líquido acima."}
-        </p>
+        {preview ? (
+          <p className="text-center">Para conferência. Não vale como recibo.</p>
+        ) : (
+          <>
+            <p className="mt-6 text-center">______________________________</p>
+            <p className="text-center">{data.sellerName}</p>
+            <p className="mt-2 text-center">Recebi o líquido acima.</p>
+          </>
+        )}
       </article>
     </div>
   );

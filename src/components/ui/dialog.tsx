@@ -1,11 +1,16 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import * as React from "react";
+import { useReturnFocus } from "@/hooks/use-return-focus";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
+
+function Content(props: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  return <DialogPrimitive.Content onCloseAutoFocus={useReturnFocus()} {...props} />;
+}
 
 export function DialogContent({
   className,
@@ -17,7 +22,7 @@ export function DialogContent({
       {/* Veu sempre escuro: `bg-foreground/40` virava um veu CLARO no tema
           escuro (foreground e claro la), lavando a tela inteira de cinza. */}
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 dark:bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
-      <DialogPrimitive.Content
+      <Content
         className={cn(
           // [container-type:inline-size]: sem isto, um `@container` sem
           // nome (ver styles.css, .field-grid-2/3) usado dentro de um
@@ -42,7 +47,7 @@ export function DialogContent({
           <X className="size-4" />
           <span className="sr-only">Fechar</span>
         </DialogPrimitive.Close>
-      </DialogPrimitive.Content>
+      </Content>
     </DialogPrimitive.Portal>
   );
 }

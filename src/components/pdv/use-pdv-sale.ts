@@ -361,6 +361,14 @@ export function usePdvSale() {
   }, [total]);
 
   function add(hit: Hit) {
+    // A venda que esta sendo gravada ja foi enviada, e o cupom e limpo no fim: o item
+    // apareceria nele e sumiria em seguida, sem ter sido cobrado.
+    if (acaoEmCurso.current) {
+      toast.warning("O produto não entrou: a venda já estava sendo gravada. Leia o código de novo.", {
+        id: "bipe-recusado",
+      });
+      return;
+    }
     setCart((prev) => {
       const i = prev.findIndex((l) => l.variantId === hit.variantId);
       if (i >= 0) {

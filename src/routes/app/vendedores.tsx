@@ -22,7 +22,7 @@ import { ACCOUNT_STATUS_LABELS, pageTitle, RECEIPT_METHOD_LABELS } from "@/lib/c
 import { formatBRL, formatDateTime, formatDoc, formatPhone, formatRate } from "@/lib/format";
 import { parseBrDocument, sellerDocKind, maskCnpj } from "@/lib/document";
 import { can } from "@/lib/permissions";
-import { parseTaxBreakdown, TAX_REGIME_LABELS, TAX_REGIMES, clampIss, ISS_DEFAULT, issSellerHint, MEI_ISS_NOTE, type TaxRegime } from "@/lib/tax";
+import { parseTaxBreakdown, slipBlocked, TAX_REGIME_LABELS, TAX_REGIMES, clampIss, ISS_DEFAULT, issSellerHint, MEI_ISS_NOTE, type TaxRegime } from "@/lib/tax";
 import { listCommissionsFn } from "@/lib/server/finance";
 import { listSellersFn, saveSellerFn } from "@/lib/server/party";
 import { retentionGuideFn } from "@/lib/server/retention";
@@ -230,9 +230,10 @@ function VendedoresPage() {
   const companyWithhold = (settings.data?.settings as Record<string, unknown> | null)?.iss_withhold !== false;
   const pendingNet = (list.data ?? []).reduce((a, s) => a + (s.pending_net ?? s.pending_commission), 0);
 
-  function previewSlip(commissionId: number): CommissionSlipData | null {
+  /** Segunda via do recibo. So comissao paga tem. */
+  function paidSlip(commissionId: number): CommissionSlipData | null {
     const c = commissionItems.find((row) => row.id === commissionId);
-    if (!c) return null;
+    if (!c || slipBlocked(c.status)) return null;
     const seller = sellers.find((s) => s.id === c.sellerId);
     const tax = parseTaxBreakdown(c.taxBreakdown, {
       amount: c.amount,
@@ -484,12 +485,12 @@ function VendedoresPage() {
                     <Button size="sm" variant="outline" onClick={() => setPayTarget({ id: c.id })}>
                       Pagar
                     </Button>
-                  ) : c.status === "pendente" ? null : (
+                  ) : slipBlocked(c.status) ? null : (
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        const slip = previewSlip(c.id);
+                        const slip = paidSlip(c.id);
                         if (slip) setSlips([slip]);
                       }}
                     >
@@ -690,23 +691,28 @@ function VendedoresPage() {
               iss: c.taxIss,
               other: c.taxOther,
             });
+            const semRecibo = slipBlocked(c.status);
             return (
               <div>
                 <TaxBreakdown tax={tax} />
-                <DialogFooter>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      const slip = previewSlip(c.id);
-                      if (slip) {
-                        setTaxOpen(null);
-                        setSlips([slip]);
-                      }
-                    }}
-                  >
-                    Imprimir recibo
-                  </Button>
-                </DialogFooter>
+                {semRecibo ? (
+                  <p className="mt-4 text-sm text-muted-foreground">{semRecibo}</p>
+                ) : (
+                  <DialogFooter>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        const slip = paidSlip(c.id);
+                        if (slip) {
+                          setTaxOpen(null);
+                          setSlips([slip]);
+                        }
+                      }}
+                    >
+                      Imprimir recibo
+                    </Button>
+                  </DialogFooter>
+                )}
               </div>
             );
           })()}
